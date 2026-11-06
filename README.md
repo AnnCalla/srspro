@@ -1,5 +1,8 @@
 # SRSPro
 
+This repository contains the implementation of SRSPro described in the paper
+**SRSPro: Detecting Logic Bugs in DBMSs via Set Relation Synthesis and Propagation**.
+
 SRSPro tests database systems by checking set relations between generated SQL
 queries and propagating those relations through shared operations. It is built
 on [SQLancer](https://github.com/sqlancer/sqlancer) and includes SRSPro oracles
