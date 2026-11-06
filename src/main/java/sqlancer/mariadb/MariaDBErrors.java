@@ -1,0 +1,66 @@
+/*
+ * Decompiled with CFR 0.152.
+ */
+package sqlancer.mariadb;
+
+import java.util.ArrayList;
+import java.util.List;
+import sqlancer.common.query.ExpectedErrors;
+
+public final class MariaDBErrors {
+    private MariaDBErrors() {
+    }
+
+    public static List<String> getCommonErrors() {
+        ArrayList<String> errors = new ArrayList<String>();
+        errors.add("is out of range");
+        errors.add("unmatched parentheses");
+        errors.add("nothing to repeat at offset");
+        errors.add("missing )");
+        errors.add("missing terminating ]");
+        errors.add("range out of order in character class");
+        errors.add("unrecognized character after ");
+        errors.add("Got error '(*VERB) not recognized or malformed");
+        errors.add("must be followed by");
+        errors.add("malformed number or name after");
+        errors.add("digit expected after");
+        errors.add("Regex error");
+        errors.add("Lock wait timeout exceeded");
+        return errors;
+    }
+
+    public static void addCommonErrors(ExpectedErrors errors) {
+        errors.add("is out of range");
+        errors.add("unmatched parentheses");
+        errors.add("nothing to repeat at offset");
+        errors.add("missing )");
+        errors.add("missing terminating ]");
+        errors.add("range out of order in character class");
+        errors.add("unrecognized character after ");
+        errors.add("Got error '(*VERB) not recognized or malformed");
+        errors.add("must be followed by");
+        errors.add("malformed number or name after");
+        errors.add("digit expected after");
+        errors.add("Regex error");
+        errors.add("Lock wait timeout exceeded");
+    }
+
+    public static List<String> getInsertErrors() {
+        ArrayList<String> errors = new ArrayList<String>();
+        errors.add("Out of range");
+        errors.add("Duplicate entry");
+        errors.add("cannot be null");
+        errors.add("Incorrect integer value");
+        errors.add("Data truncated for column");
+        errors.add("doesn't have a default value");
+        errors.add("The value specified for generated column");
+        errors.add("Incorrect double value");
+        errors.add("Incorrect string value");
+        return errors;
+    }
+
+    public static void addInsertErrors(ExpectedErrors errors) {
+        errors.addAll(MariaDBErrors.getInsertErrors());
+    }
+}
+

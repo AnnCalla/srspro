@@ -1,0 +1,319 @@
+/*
+ * Decompiled with CFR 0.152.
+ */
+package sqlancer.mysql;
+
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.SQLIntegrityConstraintViolationException;
+import java.sql.Statement;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.stream.Stream;
+import sqlancer.Randomly;
+import sqlancer.SQLConnection;
+import sqlancer.common.schema.AbstractRelationalTable;
+import sqlancer.common.schema.AbstractRowValue;
+import sqlancer.common.schema.AbstractSchema;
+import sqlancer.common.schema.AbstractTableColumn;
+import sqlancer.common.schema.AbstractTables;
+import sqlancer.common.schema.TableIndex;
+import sqlancer.mysql.MySQLGlobalState;
+import sqlancer.mysql.ast.MySQLConstant;
+
+public class MySQLSchema
+extends AbstractSchema<MySQLGlobalState, MySQLSchema.MySQLTable> {
+    private static final int NR_SCHEMA_READ_TRIES = 10;
+
+    private static MySQLDataType getColumnType(String typeString) {
+        switch (typeString) {
+            case "tinyint": 
+            case "smallint": 
+            case "mediumint": 
+            case "int": 
+            case "bigint": {
+                return MySQLDataType.INT;
+            }
+            case "varchar": 
+            case "tinytext": 
+            case "mediumtext": 
+            case "text": 
+            case "longtext": {
+                return MySQLDataType.VARCHAR;
+            }
+            case "double": {
+                return MySQLDataType.DOUBLE;
+            }
+            case "float": {
+                return MySQLDataType.FLOAT;
+            }
+            case "decimal": {
+                return MySQLDataType.DECIMAL;
+            }
+        }
+        throw new AssertionError((Object)typeString);
+    }
+
+    public static MySQLSchema fromConnection(SQLConnection con, String databaseName) throws SQLException {
+        SQLIntegrityConstraintViolationException ex = null;
+        for (int i = 0; i < 10; ++i) {
+            try {
+                ArrayList<MySQLTable> databaseTables = new ArrayList<MySQLTable>();
+                try (Statement s = con.createStatement();
+                     ResultSet rs = s.executeQuery("select TABLE_NAME, ENGINE from information_schema.TABLES where table_schema = '" + databaseName + "';");){
+                    while (rs.next()) {
+                        String tableName = rs.getString("TABLE_NAME");
+                        String tableEngineStr = rs.getString("ENGINE");
+                        MySQLTable.MySQLEngine engine = MySQLTable.MySQLEngine.get(tableEngineStr);
+                        List<MySQLColumn> databaseColumns = MySQLSchema.getTableColumns(con, tableName, databaseName);
+                        List<MySQLIndex> indexes = MySQLSchema.getIndexes(con, tableName, databaseName);
+                        MySQLTable t = new MySQLTable(tableName, databaseColumns, indexes, engine);
+                        for (MySQLColumn c : databaseColumns) {
+                            c.setTable(t);
+                        }
+                        databaseTables.add(t);
+                    }
+                }
+                return new MySQLSchema((List<MySQLTable>)databaseTables);
+            }
+            catch (SQLIntegrityConstraintViolationException e) {
+                ex = e;
+                continue;
+            }
+        }
+        throw new AssertionError((Object)ex);
+    }
+
+    private static List<MySQLIndex> getIndexes(SQLConnection con, String tableName, String databaseName) throws SQLException {
+        ArrayList<MySQLIndex> indexes = new ArrayList<MySQLIndex>();
+        try (Statement s = con.createStatement();
+             ResultSet rs = s.executeQuery(String.format("SELECT INDEX_NAME FROM INFORMATION_SCHEMA.STATISTICS WHERE TABLE_SCHEMA = '%s' AND TABLE_NAME='%s';", databaseName, tableName));){
+            while (rs.next()) {
+                String indexName = rs.getString("INDEX_NAME");
+                indexes.add(MySQLIndex.create(indexName));
+            }
+        }
+        return indexes;
+    }
+
+    private static List<MySQLColumn> getTableColumns(SQLConnection con, String tableName, String databaseName) throws SQLException {
+        ArrayList<MySQLColumn> columns = new ArrayList<MySQLColumn>();
+        try (Statement s = con.createStatement();
+             ResultSet rs = s.executeQuery("select * from information_schema.columns where table_schema = '" + databaseName + "' AND TABLE_NAME='" + tableName + "'");){
+            while (rs.next()) {
+                String columnName = rs.getString("COLUMN_NAME");
+                String dataType = rs.getString("DATA_TYPE");
+                int precision = rs.getInt("NUMERIC_PRECISION");
+                boolean isPrimaryKey = rs.getString("COLUMN_KEY").equals("PRI");
+                MySQLColumn c = new MySQLColumn(columnName, MySQLSchema.getColumnType(dataType), isPrimaryKey, precision, rs.getString("CHARACTER_SET_NAME"), rs.getString("COLLATION_NAME"));
+                columns.add(c);
+            }
+        }
+        return columns;
+    }
+
+    public MySQLSchema(List<MySQLTable> databaseTables) {
+        super(databaseTables);
+    }
+
+    public MySQLTables getRandomTableNonEmptyTables() {
+        return new MySQLTables(Randomly.nonEmptySubset(this.getDatabaseTables()));
+    }
+
+    public MySQLTables getRandomTableNonEmptyTables(int nr) {
+        return new MySQLTables(Randomly.nonEmptySubset(this.getDatabaseTables(), nr));
+    }
+
+    public static final class MySQLIndex
+    extends TableIndex {
+        private MySQLIndex(String indexName) {
+            super(indexName);
+        }
+
+        public static MySQLIndex create(String indexName) {
+            return new MySQLIndex(indexName);
+        }
+
+        @Override
+        public String getIndexName() {
+            if (super.getIndexName().contentEquals("PRIMARY")) {
+                return "`PRIMARY`";
+            }
+            return super.getIndexName();
+        }
+    }
+
+    public static class MySQLTable
+    extends AbstractRelationalTable<MySQLColumn, MySQLIndex, MySQLGlobalState> {
+        private final MySQLEngine engine;
+
+        public MySQLTable(String tableName, List<MySQLColumn> columns, List<MySQLIndex> indexes, MySQLEngine engine) {
+            super(tableName, columns, indexes, false);
+            this.engine = engine;
+        }
+
+        public MySQLEngine getEngine() {
+            return this.engine;
+        }
+
+        public boolean hasPrimaryKey() {
+            return this.getColumns().stream().anyMatch(c -> c.isPrimaryKey());
+        }
+
+        public static enum MySQLEngine {
+            INNO_DB("InnoDB"),
+            MY_ISAM("MyISAM"),
+            MEMORY("MEMORY"),
+            HEAP("HEAP"),
+            CSV("CSV"),
+            MERGE("MERGE"),
+            ARCHIVE("ARCHIVE"),
+            FEDERATED("FEDERATED");
+
+            private String s;
+
+            private MySQLEngine(String s) {
+                this.s = s;
+            }
+
+            public static MySQLEngine get(String val) {
+                return Stream.of(MySQLEngine.values()).filter(engine -> engine.s.equalsIgnoreCase(val)).findFirst().get();
+            }
+        }
+    }
+
+    public static class MySQLRowValue
+    extends AbstractRowValue<MySQLTables, MySQLColumn, MySQLConstant> {
+        MySQLRowValue(MySQLTables tables, Map<MySQLColumn, MySQLConstant> values) {
+            super(tables, values);
+        }
+    }
+
+    public static class MySQLTables
+    extends AbstractTables<MySQLTable, MySQLColumn> {
+        public MySQLTables(List<MySQLTable> tables) {
+            super(tables);
+        }
+
+        public MySQLRowValue getRandomRowValue(SQLConnection con) throws SQLException {
+            String randomRow = String.format("SELECT %s FROM %s ORDER BY RAND() LIMIT 1", this.columnNamesAsString(c -> ((MySQLTable)c.getTable()).getName() + "." + c.getName() + " AS " + ((MySQLTable)c.getTable()).getName() + c.getName()), this.tableNamesAsString());
+            HashMap<MySQLColumn, MySQLConstant> values = new HashMap<MySQLColumn, MySQLConstant>();
+            try (Statement s = con.createStatement();){
+                ResultSet randomRowValues = s.executeQuery(randomRow);
+                if (!randomRowValues.next()) {
+                    throw new AssertionError((Object)("could not find random row! " + randomRow + "\n"));
+                }
+                for (int i = 0; i < this.getColumns().size(); ++i) {
+                    MySQLConstant constant;
+                    MySQLColumn column = (MySQLColumn)this.getColumns().get(i);
+                    int columnIndex = randomRowValues.findColumn(((MySQLTable)column.getTable()).getName() + column.getName());
+                    assert (columnIndex == i + 1);
+                    if (randomRowValues.getString(columnIndex) == null) {
+                        constant = MySQLConstant.createNullConstant();
+                    } else {
+                        switch ((MySQLDataType)((Object)column.getType())) {
+                            case INT: {
+                                Object value = randomRowValues.getLong(columnIndex);
+                                constant = MySQLConstant.createIntConstant((Long)value);
+                                break;
+                            }
+                            case VARCHAR: {
+                                Object value = randomRowValues.getString(columnIndex);
+                                constant = MySQLConstant.createStringConstant((String)value);
+                                break;
+                            }
+                            default: {
+                                throw new AssertionError(column.getType());
+                            }
+                        }
+                    }
+                    values.put(column, constant);
+                }
+                assert (!randomRowValues.next());
+                MySQLRowValue mySQLRowValue = new MySQLRowValue(this, (Map<MySQLColumn, MySQLConstant>)values);
+                return mySQLRowValue;
+            }
+        }
+    }
+
+    public static class MySQLColumn
+    extends AbstractTableColumn<MySQLTable, MySQLDataType> {
+        private final boolean isPrimaryKey;
+        private final int precision;
+        private final String characterSet;
+        private final String collation;
+
+        public MySQLColumn(String name, MySQLDataType columnType, boolean isPrimaryKey, int precision) {
+            this(name, columnType, isPrimaryKey, precision, null, null);
+        }
+
+        public MySQLColumn(String name, MySQLDataType columnType, boolean isPrimaryKey, int precision, String characterSet, String collation) {
+            super(name, null, columnType);
+            this.isPrimaryKey = isPrimaryKey;
+            this.precision = precision;
+            this.characterSet = characterSet;
+            this.collation = collation;
+        }
+
+        public int getPrecision() {
+            return this.precision;
+        }
+
+        public boolean isPrimaryKey() {
+            return this.isPrimaryKey;
+        }
+
+        public String getCharacterSet() {
+            return this.characterSet;
+        }
+
+        public String getCollation() {
+            return this.collation;
+        }
+
+        public static enum CollateSequence {
+            NOCASE,
+            RTRIM,
+            BINARY;
+
+
+            public static CollateSequence random() {
+                return Randomly.fromOptions(CollateSequence.values());
+            }
+        }
+    }
+
+    public static enum MySQLDataType {
+        INT,
+        VARCHAR,
+        FLOAT,
+        DOUBLE,
+        DECIMAL;
+
+
+        public static MySQLDataType getRandom(MySQLGlobalState globalState) {
+            if (globalState.usesPQS()) {
+                return Randomly.fromOptions(INT, VARCHAR);
+            }
+            return Randomly.fromOptions(MySQLDataType.values());
+        }
+
+        public boolean isNumeric() {
+            switch (this) {
+                case INT: 
+                case DOUBLE: 
+                case FLOAT: 
+                case DECIMAL: {
+                    return true;
+                }
+                case VARCHAR: {
+                    return false;
+                }
+            }
+            throw new AssertionError((Object)this);
+        }
+    }
+}
+

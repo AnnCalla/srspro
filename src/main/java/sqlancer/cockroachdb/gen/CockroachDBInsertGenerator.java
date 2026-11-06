@@ -1,0 +1,99 @@
+/*
+ * Decompiled with CFR 0.152.
+ */
+package sqlancer.cockroachdb.gen;
+
+import java.util.List;
+import java.util.stream.Collectors;
+import sqlancer.Randomly;
+import sqlancer.cockroachdb.CockroachDBErrors;
+import sqlancer.cockroachdb.CockroachDBProvider;
+import sqlancer.cockroachdb.CockroachDBSchema;
+import sqlancer.cockroachdb.CockroachDBVisitor;
+import sqlancer.cockroachdb.gen.CockroachDBExpressionGenerator;
+import sqlancer.common.query.ExpectedErrors;
+import sqlancer.common.query.SQLQueryAdapter;
+
+public final class CockroachDBInsertGenerator {
+    private CockroachDBInsertGenerator() {
+    }
+
+    public static SQLQueryAdapter insert(CockroachDBProvider.CockroachDBGlobalState globalState) {
+        CockroachDBSchema.CockroachDBTable table = ((CockroachDBSchema)globalState.getSchema()).getRandomTable(t -> !t.isView());
+        return CockroachDBInsertGenerator.insert(globalState, table);
+    }
+
+    public static SQLQueryAdapter insert(CockroachDBProvider.CockroachDBGlobalState globalState, CockroachDBSchema.CockroachDBTable table) {
+        List<CockroachDBSchema.CockroachDBColumn> columns;
+        ExpectedErrors errors = new ExpectedErrors();
+        CockroachDBErrors.addExpressionErrors(errors);
+        errors.add("violates not-null constraint");
+        errors.add("violates unique constraint");
+        errors.add("primary key column");
+        errors.add("cannot write directly to computed column");
+        errors.add("failed to satisfy CHECK constraint");
+        errors.add("violates foreign key constraint");
+        errors.add("foreign key violation");
+        errors.add("multi-part foreign key");
+        StringBuilder sb = new StringBuilder();
+        boolean isUpsert = Randomly.getBoolean();
+        if (!isUpsert) {
+            sb.append("INSERT INTO ");
+        } else {
+            sb.append("UPSERT INTO ");
+            errors.add("UPSERT or INSERT...ON CONFLICT command cannot affect row a second time");
+        }
+        sb.append(table.getName());
+        sb.append(" ");
+        CockroachDBExpressionGenerator gen = new CockroachDBExpressionGenerator(globalState);
+        if (Randomly.getBooleanWithSmallProbability()) {
+            sb.append("DEFAULT VALUES");
+        } else {
+            columns = table.getRandomNonEmptyColumnSubset();
+            sb.append("(");
+            sb.append(columns.stream().map(c -> c.getName()).collect(Collectors.joining(", ")));
+            sb.append(")");
+            sb.append(" VALUES");
+            for (int j = 0; j < Randomly.smallNumber() + 1; ++j) {
+                if (j != 0) {
+                    sb.append(", ");
+                }
+                sb.append("(");
+                int i = 0;
+                for (CockroachDBSchema.CockroachDBColumn c2 : columns) {
+                    if (i++ != 0) {
+                        sb.append(", ");
+                    }
+                    sb.append(CockroachDBVisitor.asString(gen.generateConstant((CockroachDBSchema.CockroachDBCompositeDataType)c2.getType())));
+                }
+                sb.append(")");
+            }
+        }
+        if (Randomly.getBoolean() && !isUpsert) {
+            sb.append(" ON CONFLICT (");
+            sb.append(table.getRandomNonEmptyColumnSubset().stream().map(c -> c.getName()).collect(Collectors.joining(", ")));
+            sb.append(")");
+            sb.append(" DO ");
+            if (Randomly.getBoolean()) {
+                sb.append(" NOTHING ");
+            } else {
+                sb.append(" UPDATE SET ");
+                columns = table.getRandomNonEmptyColumnSubset();
+                int i = 0;
+                for (CockroachDBSchema.CockroachDBColumn c3 : columns) {
+                    if (i++ != 0) {
+                        sb.append(", ");
+                    }
+                    sb.append(c3.getName());
+                    sb.append(" = ");
+                    sb.append(CockroachDBVisitor.asString(gen.generateConstant((CockroachDBSchema.CockroachDBCompositeDataType)c3.getType())));
+                }
+                errors.add("UPSERT or INSERT...ON CONFLICT command cannot affect row a second time");
+            }
+            errors.add("there is no unique or exclusion constraint matching the ON CONFLICT specification");
+        }
+        CockroachDBErrors.addTransactionErrors(errors);
+        return new SQLQueryAdapter(sb.toString(), errors);
+    }
+}
+

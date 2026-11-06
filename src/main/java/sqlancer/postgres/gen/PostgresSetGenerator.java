@@ -1,0 +1,107 @@
+/*
+ * Decompiled with CFR 0.152.
+ */
+package sqlancer.postgres.gen;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.function.Function;
+import sqlancer.Randomly;
+import sqlancer.common.query.SQLQueryAdapter;
+import sqlancer.postgres.PostgresGlobalState;
+
+public final class PostgresSetGenerator {
+    private PostgresSetGenerator() {
+    }
+
+    public static SQLQueryAdapter create(PostgresGlobalState globalState) {
+        StringBuilder sb = new StringBuilder();
+        ArrayList<ConfigurationOption> options = new ArrayList<ConfigurationOption>(Arrays.asList(ConfigurationOption.values()));
+        options.remove((Object)ConfigurationOption.DEFAULT_WITH_OIDS);
+        ConfigurationOption option = Randomly.fromList(options);
+        sb.append("SET ");
+        if (Randomly.getBoolean()) {
+            sb.append(Randomly.fromOptions("SESSION", "LOCAL"));
+            sb.append(" ");
+        }
+        sb.append(option.optionName);
+        sb.append("=");
+        if (Randomly.getBoolean()) {
+            sb.append("DEFAULT");
+        } else {
+            sb.append(option.op.apply(globalState.getRandomly()));
+        }
+        return new SQLQueryAdapter(sb.toString());
+    }
+
+    private static enum ConfigurationOption {
+        SYNCHRONOUS_COMMIT("synchronous_commit", r -> Randomly.fromOptions("remote_apply", "remote_write", "local", "off")),
+        WAL_COMPRESSION("wal_compression", r -> Randomly.fromOptions(1, 0)),
+        COMMIT_DELAY("commit_delay", r -> r.getInteger(0, 100000)),
+        COMMIT_SIBLINGS("commit_siblings", r -> r.getInteger(0, 1000)),
+        TRACK_ACTIVITIES("track_activities", r -> Randomly.fromOptions(1, 0)),
+        TRACK_COUNTS("track_counts", r -> Randomly.fromOptions(1, 0)),
+        TRACK_IO_TIMING("track_io_timing", r -> Randomly.fromOptions(1, 0)),
+        TRACK_FUNCTIONS("track_functions", r -> Randomly.fromOptions("'none'", "'pl'", "'all'")),
+        VACUUM_FREEZE_TABLE_AGE("vacuum_freeze_table_age", r -> Randomly.fromOptions(0, 5, 10, 100, 500, 2000000000)),
+        VACUUM_FREEZE_MIN_AGE("vacuum_freeze_min_age", r -> Randomly.fromOptions(0, 5, 10, 100, 500, 1000000000)),
+        VACUUM_MULTIXACT_FREEZE_TABLE_AGE("vacuum_multixact_freeze_table_age", r -> Randomly.fromOptions(0, 5, 10, 100, 500, 2000000000)),
+        VACUUM_MULTIXACT_FREEZE_MIN_AGE("vacuum_multixact_freeze_min_age", r -> Randomly.fromOptions(0, 5, 10, 100, 500, 1000000000)),
+        GIN_FUZZY_SEARCH_LIMIT("gin_fuzzy_search_limit", r -> r.getInteger(0, Integer.MAX_VALUE)),
+        DEFAULT_WITH_OIDS("default_with_oids", r -> Randomly.fromOptions(0, 1)),
+        SYNCHRONIZED_SEQSCANS("synchronize_seqscans", r -> Randomly.fromOptions(0, 1)),
+        ENABLE_BITMAPSCAN("enable_bitmapscan", r -> Randomly.fromOptions(1, 0)),
+        ENABLE_GATHERMERGE("enable_gathermerge", r -> Randomly.fromOptions(1, 0)),
+        ENABLE_HASHJOIN("enable_hashjoin", r -> Randomly.fromOptions(1, 0)),
+        ENABLE_INDEXSCAN("enable_indexscan", r -> Randomly.fromOptions(1, 0)),
+        ENABLE_INDEXONLYSCAN("enable_indexonlyscan", r -> Randomly.fromOptions(1, 0)),
+        ENABLE_MATERIAL("enable_material", r -> Randomly.fromOptions(1, 0)),
+        ENABLE_MERGEJOIN("enable_mergejoin", r -> Randomly.fromOptions(1, 0)),
+        ENABLE_NESTLOOP("enable_nestloop", r -> Randomly.fromOptions(1, 0)),
+        ENABLE_PARALLEL_APPEND("enable_parallel_append", r -> Randomly.fromOptions(1, 0)),
+        ENABLE_PARALLEL_HASH("enable_parallel_hash", r -> Randomly.fromOptions(1, 0)),
+        ENABLE_PARTITION_PRUNING("enable_partition_pruning", r -> Randomly.fromOptions(1, 0)),
+        ENABLE_PARTITIONWISE_JOIN("enable_partitionwise_join", r -> Randomly.fromOptions(1, 0)),
+        ENABLE_PARTITIONWISE_AGGREGATE("enable_partitionwise_aggregate", r -> Randomly.fromOptions(1, 0)),
+        ENABLE_SEGSCAN("enable_seqscan", r -> Randomly.fromOptions(1, 0)),
+        ENABLE_SORT("enable_sort", r -> Randomly.fromOptions(1, 0)),
+        ENABLE_TIDSCAN("enable_tidscan", r -> Randomly.fromOptions(1, 0)),
+        SEQ_PAGE_COST("seq_page_cost", r -> Randomly.fromOptions(0.0, 1.0E-5, 0.05, 0.1, 1, 10, 10000)),
+        RANDOM_PAGE_COST("random_page_cost", r -> Randomly.fromOptions(0.0, 1.0E-5, 0.05, 0.1, 1, 10, 10000)),
+        CPU_TUPLE_COST("cpu_tuple_cost", r -> Randomly.fromOptions(0.0, 1.0E-5, 0.05, 0.1, 1, 10, 10000)),
+        CPU_INDEX_TUPLE_COST("cpu_index_tuple_cost", r -> Randomly.fromOptions(0.0, 1.0E-5, 0.05, 0.1, 1, 10, 10000)),
+        CPU_OPERATOR_COST("cpu_operator_cost", r -> Randomly.fromOptions(0.0, 1.0E-6, 0.0025, 0.1, 1, 10, 10000)),
+        PARALLEL_SETUP_COST("parallel_setup_cost", r -> r.getLong(0L, Long.MAX_VALUE)),
+        PARALLEL_TUPLE_COST("parallel_tuple_cost", r -> r.getLong(0L, Long.MAX_VALUE)),
+        MIN_PARALLEL_TABLE_SCAN_SIZE("min_parallel_table_scan_size", r -> r.getInteger(0, 0x2AAAAAAA)),
+        MIN_PARALLEL_INDEX_SCAN_SIZE("min_parallel_index_scan_size", r -> r.getInteger(0, 0x2AAAAAAA)),
+        EFFECTIVE_CACHE_SIZE("effective_cache_size", r -> r.getInteger(1, Integer.MAX_VALUE)),
+        JIT_ABOVE_COST("jit_above_cost", r -> Randomly.fromOptions(0, r.getLong(-1L, 0x7FFFFFFFFFFFFFFEL))),
+        JIT_INLINE_ABOVE_COST("jit_inline_above_cost", r -> Randomly.fromOptions(0, r.getLong(-1L, Long.MAX_VALUE))),
+        JIT_OPTIMIZE_ABOVE_COST("jit_optimize_above_cost", r -> Randomly.fromOptions(0, r.getLong(-1L, Long.MAX_VALUE))),
+        GEQO("geqo", r -> Randomly.fromOptions(1, 0)),
+        GEQO_THRESHOLD("geqo_threshold", r -> r.getInteger(2, Integer.MAX_VALUE)),
+        GEQO_EFFORT("geqo_effort", r -> r.getInteger(1, 10)),
+        GEQO_POO_SIZE("geqo_pool_size", r -> r.getInteger(0, Integer.MAX_VALUE)),
+        GEQO_GENERATIONS("geqo_generations", r -> r.getInteger(0, Integer.MAX_VALUE)),
+        GEQO_SELECTION_BIAS("geqo_selection_bias", r -> Randomly.fromOptions(1.5, 1.8, 2.0)),
+        GEQO_SEED("geqo_seed", r -> Randomly.fromOptions(0, 0.5, 1)),
+        DEFAULT_STATISTICS_TARGET("default_statistics_target", r -> r.getInteger(1, 10000)),
+        CONSTRAINT_EXCLUSION("constraint_exclusion", r -> Randomly.fromOptions("on", "off", "partition")),
+        CURSOR_TUPLE_FRACTION("cursor_tuple_fraction", r -> Randomly.fromOptions(0.0, 0.1, 1.0E-6, 1, 0.5, 0.9999999)),
+        FROM_COLLAPSE_LIMIT("from_collapse_limit", r -> r.getInteger(1, Integer.MAX_VALUE)),
+        JIT("jit", r -> Randomly.fromOptions(1, 0)),
+        JOIN_COLLAPSE_LIMIT("join_collapse_limit", r -> r.getInteger(1, Integer.MAX_VALUE)),
+        PARALLEL_LEADER_PARTICIPATION("parallel_leader_participation", r -> Randomly.fromOptions(1, 0)),
+        PLAN_CACHE_MODE("plan_cache_mode", r -> Randomly.fromOptions("auto", "force_generic_plan", "force_custom_plan"));
+
+        private String optionName;
+        private Function<Randomly, Object> op;
+
+        private ConfigurationOption(String optionName, Function<Randomly, Object> op) {
+            this.optionName = optionName;
+            this.op = op;
+        }
+    }
+}
+
