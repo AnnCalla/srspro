@@ -24,14 +24,14 @@ import sqlancer.cockroachdb.gen.CockroachDBExpressionGenerator;
 import sqlancer.common.oracle.TestOracle;
 import sqlancer.common.query.ExpectedErrors;
 
-public class CockroachDBSRSOracle
+public class CockroachDBSRSProOracle
 implements TestOracle<CockroachDBProvider.CockroachDBGlobalState> {
     private final CockroachDBProvider.CockroachDBGlobalState state;
     private CockroachDBExpressionGenerator gen;
     private CockroachDBSelect select;
     private final ExpectedErrors errors = new ExpectedErrors();
 
-    public CockroachDBSRSOracle(CockroachDBProvider.CockroachDBGlobalState globalState) {
+    public CockroachDBSRSProOracle(CockroachDBProvider.CockroachDBGlobalState globalState) {
         this.state = globalState;
         CockroachDBErrors.addExpressionErrors(this.errors);
     }
@@ -60,7 +60,7 @@ implements TestOracle<CockroachDBProvider.CockroachDBGlobalState> {
             case 1: {
                 List<CockroachDBExpression> joinExpressions = CockroachDBJoin.getJoin(tableList, this.state, CockroachDBJoin.JoinType.FULL);
                 this.select.setJoinList(joinExpressions);
-                CockroachDBSRSOracle.replaceColumnsWithAsterisk(this.select, tables);
+                CockroachDBSRSProOracle.replaceColumnsWithAsterisk(this.select, tables);
                 fullJoinQueryString = CockroachDBVisitor.asString(this.select);
                 fullJoinResultSet = ComparatorHelper.getResultSetAllColumnAsString(fullJoinQueryString, this.errors, this.state);
                 leftJoinQueryString = fullJoinQueryString.replace("FULL", "LEFT");
@@ -77,7 +77,7 @@ implements TestOracle<CockroachDBProvider.CockroachDBGlobalState> {
             case 2: {
                 List<CockroachDBExpression> joinExpressions = CockroachDBJoin.getJoin(tableList, this.state, CockroachDBJoin.JoinType.LEFT);
                 this.select.setJoinList(joinExpressions);
-                CockroachDBSRSOracle.replaceColumnsWithAsterisk(this.select, (CockroachDBTableReference)tableList.get(0));
+                CockroachDBSRSProOracle.replaceColumnsWithAsterisk(this.select, (CockroachDBTableReference)tableList.get(0));
                 fullJoinQueryString = CockroachDBVisitor.asString(this.select);
                 fullJoinResultSet = ComparatorHelper.getResultSetAllColumnAsString(fullJoinQueryString, this.errors, this.state);
                 rightJoinQueryString = fullJoinQueryString.replace("LEFT OUTER", "INNER");
@@ -97,7 +97,7 @@ implements TestOracle<CockroachDBProvider.CockroachDBGlobalState> {
                 this.select.setDistinct(true);
                 List<CockroachDBExpression> joinExpressions = CockroachDBJoin.getJoin(tableList, this.state, CockroachDBJoin.JoinType.INNER);
                 this.select.setJoinList(joinExpressions);
-                CockroachDBSRSOracle.replaceColumnsWithAsterisk(this.select, (CockroachDBTableReference)tableList.get(0));
+                CockroachDBSRSProOracle.replaceColumnsWithAsterisk(this.select, (CockroachDBTableReference)tableList.get(0));
                 fullJoinQueryString = CockroachDBVisitor.asString(this.select);
                 fullJoinResultSet = ComparatorHelper.getResultSetAllColumnAsString(fullJoinQueryString, this.errors, this.state);
                 this.select.setDistinct(false);
@@ -112,7 +112,7 @@ implements TestOracle<CockroachDBProvider.CockroachDBGlobalState> {
             }
             case 3: {
                 this.select.setFromList(tableList.stream().limit(1L).collect(Collectors.toList()));
-                CockroachDBSRSOracle.replaceColumnsWithAsterisk(this.select, (CockroachDBTableReference)tableList.get(0));
+                CockroachDBSRSProOracle.replaceColumnsWithAsterisk(this.select, (CockroachDBTableReference)tableList.get(0));
                 fullJoinQueryString = CockroachDBVisitor.asString(this.select);
                 fullJoinResultSet = ComparatorHelper.getResultSetAllColumnAsString(fullJoinQueryString, this.errors, this.state);
                 this.select.setFromList(new ArrayList());

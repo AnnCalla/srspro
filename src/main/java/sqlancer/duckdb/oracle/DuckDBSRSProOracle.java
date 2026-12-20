@@ -1,20 +1,19 @@
-package sqlancer.postgres.oracle;
+package sqlancer.duckdb.oracle;
 
 import java.util.stream.IntStream;
-import sqlancer.common.oracle.SRSSupport.Check;
-import static sqlancer.common.oracle.SRSSupport.chance;
-import static sqlancer.common.oracle.SRSSupport.is;
-import static sqlancer.common.oracle.SRSSupport.list;
-import static sqlancer.common.oracle.SRSSupport.not;
-import static sqlancer.common.oracle.SRSSupport.or;
-import static sqlancer.common.oracle.SRSSupport.pick;
+import java.util.stream.Stream;
+import sqlancer.common.oracle.SRSProSupport.Form;
+import static sqlancer.common.oracle.SRSProSupport.concat;
+import static sqlancer.common.oracle.SRSProSupport.chance;
+import static sqlancer.common.oracle.SRSProSupport.list;
+import static sqlancer.common.oracle.SRSProSupport.not;
+import static sqlancer.common.oracle.SRSProSupport.or;
+import static sqlancer.common.oracle.SRSProSupport.pick;
 
 import java.math.BigDecimal;
 import java.sql.ResultSet;
 import java.sql.SQLException;
-import java.sql.SQLTimeoutException;
 import java.sql.Statement;
-import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
@@ -24,59 +23,58 @@ import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
 
+import sqlancer.ComparatorHelper;
 import sqlancer.IgnoreMeException;
 import sqlancer.Randomly;
-import sqlancer.SRSCore;
-import sqlancer.common.oracle.SRSSupport.Column;
-import sqlancer.common.oracle.SRSSupport.Form;
-import sqlancer.common.oracle.SRSSupport.Table;
-import sqlancer.common.oracle.SRSSupport;
-import sqlancer.postgres.PostgresGlobalState;
-import sqlancer.postgres.PostgresOptions;
-import sqlancer.postgres.PostgresSchema.PostgresColumn;
-import sqlancer.postgres.PostgresSchema.PostgresDataType;
-import sqlancer.postgres.PostgresSchema.PostgresTable;
-import sqlancer.postgres.PostgresVisitor;
-import sqlancer.postgres.gen.PostgresCommon;
-import sqlancer.postgres.gen.PostgresExpressionGenerator;
+import sqlancer.SRSProCore;
+import sqlancer.common.oracle.SRSProSupport.Check;
+import sqlancer.common.oracle.SRSProSupport.Column;
+import sqlancer.common.oracle.SRSProSupport.Table;
+import sqlancer.common.oracle.SRSProSupport;
+import sqlancer.common.query.ExpectedErrors;
+import sqlancer.duckdb.DuckDBErrors;
+import sqlancer.duckdb.DuckDBOptions;
+import sqlancer.duckdb.DuckDBProvider.DuckDBGlobalState;
+import sqlancer.duckdb.DuckDBSchema.DuckDBColumn;
+import sqlancer.duckdb.DuckDBSchema.DuckDBCompositeDataType;
+import sqlancer.duckdb.DuckDBSchema.DuckDBTable;
+import sqlancer.duckdb.DuckDBToStringVisitor;
+import sqlancer.duckdb.gen.DuckDBExpressionGenerator;
 
 /**
- * SRSPro oracle for PostgreSQL on the shared core {@link SRSCore}. By default it draws the rules that found bugs in PostgreSQL:
- * 4 (P30-P32), 9 (J5, J6) and 14 (J15) from the core, and 28 (partitioned tables) below. Text is compared exactly
- * (deterministic collations); equal numerics that print differently (1.0 and 1.00, 0 and -0) are canonicalized by
- * the comparator. Tables and views larger than --srs-max-input-rows are not used as inputs.
+ * SRSPro oracle for DuckDB on the shared core {@link SRSProCore}. By default it draws the rules that found bugs in DuckDB: 1 (P1-P26),
+ * 10 (J7-J9, with SEMI and ANTI JOIN) and 15 (J16-J18) from the core, and 23 (O1-O3, O6, and the signed-zero order
+ * check) below. VARCHAR columns with a COLLATE clause are left out, so text compares exactly; zero signs compare equal
+ * (duckdb issue 25417). Skipped checks record the class of the expected error.
  * The other inventory rules it supports are registered as spares, which run only when forced with --srs-rule.
  */
-public class PostgresSRSOracle extends SRSCore<PostgresGlobalState> {
-    private final PostgresOptions options;
+public class DuckDBSRSProOracle extends SRSProCore<DuckDBGlobalState> {
+    private final DuckDBOptions options;
     private final Map<String, String> sqlTypes = new HashMap<>();
-    private final Map<String, Long> sizes = new HashMap<>();
-    private final Set<String> primed = new HashSet<>();
+    private final Map<String, Set<String>> collated = new HashMap<>();
 
-    public PostgresSRSOracle(PostgresGlobalState state) {
-        super(state, state.getDbmsSpecificOptions().getSRSStatistics(), "PostgreSQL");
+    public DuckDBSRSProOracle(DuckDBGlobalState state) {
+        super(state, state.getDbmsSpecificOptions().getSRSProStatistics(), "DuckDB", new RecordingErrors());
         this.options = state.getDbmsSpecificOptions();
-        PostgresCommon.addCommonExpressionErrors(this.errors);
-        PostgresCommon.addCommonRangeExpressionErrors(this.errors);
-        this.errors.addAll(Arrays.asList("FULL JOIN is only supported with merge-joinable or hash-joinable join conditions", "canceling statement due to statement timeout",
-                "Bad value for type double", "could not identify an equality operator", "could not identify an ordering operator", "could not determine which collation",
-                "collation mismatch"));
-        rule(4, this::filterPartition);
-        rule(9, this::joinForms);
-        rule(14, this::semiAntiPartition);
-        rule(28, this::partitionedTables);
-        spare(1, this::filterForms);
+        this.errors.addAll(DuckDBErrors.getExpressionErrors().stream().filter(error -> !error.contains("does not have a column named") && !error.contains("syntax error at or near"))
+                .collect(Collectors.toList()));
+        this.errors.addAll(Arrays.asList("Invalid Input Error: unexpected", "Argument index"));
+        rule(1, this::filterForms);
+        rule(10, this::semiJoinForms);
+        rule(15, this::outerJoinDecomposition);
+        rule(23, this::limitForms);
         spare(2, this::filterIntersection);
         spare(3, this::filterDisjointness);
+        spare(4, this::filterPartition);
         spare(5, this::filterAcrossSetOperations);
         spare(6, this::filterAcrossJoins);
         spare(7, this::filterAcrossGrouping);
         spare(8, this::joinCommutation);
-        spare(10, this::semiJoinForms);
+        spare(9, this::joinForms);
         spare(11, this::outerJoinSimplification);
         spare(12, this::outerJoinIntersection);
         spare(13, this::semiAntiDisjointness);
-        spare(15, this::outerJoinDecomposition);
+        spare(14, this::semiAntiPartition);
         spare(16, this::joinReassociation);
         spare(17, this::setOperationForms);
         spare(18, this::setOperationAsJoin);
@@ -84,7 +82,6 @@ public class PostgresSRSOracle extends SRSCore<PostgresGlobalState> {
         spare(20, this::aggregateForms);
         spare(21, this::aggregateAcrossJoin);
         spare(22, this::distinctAcrossJoinAndUnion);
-        spare(23, this::limitForms);
         spare(24, this::prefixRelations);
         spare(25, this::projectionCascade);
     }
@@ -99,33 +96,22 @@ public class PostgresSRSOracle extends SRSCore<PostgresGlobalState> {
         return this.options.getSRSPredicateRawProbability();
     }
 
-    /** Draws X, Y and Z among the tables and views that are small enough; X is not empty if Y is. */
     @Override
     protected void drawInputs() throws SQLException {
-        List<PostgresTable> tables = this.state.getSchema().getDatabaseTables();
-        List<PostgresTable> usable = new ArrayList<>();
-        for (PostgresTable table : tables) {
-            if (tables.size() > 1 && rows(table.getName()) <= this.options.getSRSMaxInputRows()) {
-                usable.add(table);
-            }
+        List<DuckDBTable> tables = this.state.getSchema().getDatabaseTables();
+        if (tables.size() < 2) {
+            throw new IgnoreMeException("FEWER_THAN_TWO_TABLES");
         }
-        if (usable.size() < 2) {
-            throw new IgnoreMeException("FEWER_THAN_TWO_USABLE_TABLES");
-        }
-        List<PostgresTable> picked = new ArrayList<>(Randomly.nonEmptySubset(usable, 2));
-        if (rows(picked.get(0).getName()) == 0) {
-            Collections.swap(picked, 0, 1);
-        }
+        List<DuckDBTable> picked = Randomly.nonEmptySubset(tables, 2);
         this.left = input(picked.get(0), "l");
         this.right = input(picked.get(1), "r");
-        this.extra = input(Randomly.fromList(usable), "z");
+        this.extra = input(Randomly.fromList(tables), "z");
     }
 
     @Override
     protected void newSchema() {
         this.sqlTypes.clear();
-        this.sizes.clear();
-        this.primed.clear();
+        this.collated.clear();
     }
 
     @Override
@@ -133,7 +119,12 @@ public class PostgresSRSOracle extends SRSCore<PostgresGlobalState> {
         return true;
     }
 
-    /** One atomic predicate over the scope, typed for PostgreSQL; safe atoms never separate equal values (1.0 and 1.00). */
+    @Override
+    protected String semiJoin(boolean anti, String condition) {
+        return join(anti ? "ANTI" : "SEMI", condition);
+    }
+
+    /** One atomic predicate over the scope, typed for DuckDB; safe atoms never separate equal values (0 and -0). */
     @Override
     protected String atom(List<Column> scope, boolean safe) {
         Column a = Randomly.fromList(scope);
@@ -153,7 +144,7 @@ public class PostgresSRSOracle extends SRSCore<PostgresGlobalState> {
             }
             break;
         case 3:
-            return c + Randomly.fromOptions(" BETWEEN ", " NOT BETWEEN ", " BETWEEN SYMMETRIC ") + literal(a, false) + " AND " + literal(a, false);
+            return c + Randomly.fromOptions(" BETWEEN ", " NOT BETWEEN ") + literal(a, false) + " AND " + literal(a, false);
         case 4:
             if (isBoolean(a)) {
                 return Randomly.fromOptions(c, not(c), c + " IS TRUE", c + " IS FALSE", c + " IS NOT TRUE");
@@ -186,21 +177,27 @@ public class PostgresSRSOracle extends SRSCore<PostgresGlobalState> {
         return c + " " + op + " " + v;
     }
 
-    /** A predicate over the scope: a boolean expression of PostgreSQL's own generator, or a tree of one to four atoms. */
+    /**
+     * A predicate over the scope: an expression of DuckDB's own generator, or a tree of one to four atoms. The
+     * generator is untyped, so up to four of its expressions are tried and the first that evaluates on the scope is kept.
+     */
     @Override
     protected String predicate(List<Column> scope) {
         if (chance(this.options.getSRSRecursivePredicateProbability()) && scope.stream().noneMatch(c -> c.table == this.extra)) {
-            List<PostgresColumn> columns = scope.stream().map(c -> (PostgresColumn) c.raw).collect(Collectors.toList());
-            try {
-                String sql = PostgresVisitor.asString(PostgresExpressionGenerator.generateExpression(this.state, columns, PostgresDataType.BOOLEAN));
-                for (Column column : scope) {
-                    sql = rebind(sql, column.raw.getFullQualifiedName(), col(column));
+            List<DuckDBColumn> columns = scope.stream().map(c -> (DuckDBColumn) c.raw).collect(Collectors.toList());
+            String from = from(this.left) + (scope.stream().anyMatch(c -> c.table == this.right) ? " CROSS JOIN " + this.right.from + " r" : "");
+            for (int i = 0; i < 4; ++i) {
+                try {
+                    String sql = DuckDBToStringVisitor.asString(new DuckDBExpressionGenerator(this.state).setColumns(columns).generateExpression());
+                    for (Column column : scope) {
+                        sql = rebind(sql, column.raw.getFullQualifiedName(), col(column));
+                    }
+                    if (!sql.isEmpty() && SRSProSupport.isRepeatable(sql) && probe(Collections.singletonList(sql), from, null) != null) {
+                        return sql;
+                    }
+                } catch (IgnoreMeException | SQLException rejected) {
+                    // this expression does not bind; try the next one
                 }
-                if (!sql.isEmpty() && SRSSupport.isRepeatable(sql)) {
-                    return sql;
-                }
-            } catch (IgnoreMeException rejected) {
-                // the generator gave up on this expression; use a template tree instead
             }
         }
         int percentile = pick(100);
@@ -209,8 +206,8 @@ public class PostgresSRSOracle extends SRSCore<PostgresGlobalState> {
 
     /**
      * A literal that is valid input for the column's type: an observed value or a boundary value. Exact literals are
-     * cast to the column's declared type, as P21, P22, P28 and P32 require: PostgreSQL resolves real = 0.1 in double
-     * precision but real IN (0.1, 1) in real, and compares character(n) with a text[] element as text.
+     * cast to the column's declared type, as P21, P22, P28 and P32 require (an IN list and a comparison may otherwise
+     * resolve to different types).
      */
     @Override
     protected String literal(Column column, boolean exact) {
@@ -224,16 +221,13 @@ public class PostgresSRSOracle extends SRSCore<PostgresGlobalState> {
         switch (column.type) {
         case "BOOLEAN":
             return Randomly.fromOptions("TRUE", "FALSE");
-        case "TEXT":
+        case "VARCHAR":
             return Randomly.fromOptions("''", "' '", "'a'", "'A'", "'0'", "'%'", "'_'", "'a '", "'00'", "'-0'", "'" + "abcXYZ019 ".substring(pick(5), 5 + pick(6)) + "'");
-        case "RANGE":
-            return Randomly.fromOptions("'empty'", "'[0,1)'", "'[0,10)'", "'[-5,5]'", "'(,0)'", "'[1,)'", "'(,)'");
-        case "MONEY":
-            return Randomly.fromOptions("'0'", "'1'", "'-1'", "'0.5'", "'-0.01'", "'100'");
-        case "BIT":
-            return Randomly.fromOptions("''", "'0'", "'1'", "'10'", "'0101'", "'1111'");
-        case "INET":
-            return Randomly.fromOptions("'0.0.0.0'", "'127.0.0.1'", "'10.0.0.0/8'", "'192.168.1.1/24'", "'255.255.255.255'", "'::1'");
+        case "DATE":
+            return "DATE " + Randomly.fromOptions("'1970-01-01'", "'1969-12-31'", "'1970-01-02'", "'1970-01-15'", "'2000-02-29'", "'0001-01-01'", "'9999-12-31'");
+        case "TIMESTAMP":
+            return "TIMESTAMP " + Randomly.fromOptions("'1970-01-01 00:00:00'", "'1969-12-31 23:59:59'", "'1970-01-01 00:00:01'", "'1970-01-15 12:00:00'", "'2000-02-29 00:00:00'", "'0001-01-01 00:00:00'",
+                    "'9999-12-31 23:59:59'");
         default:
             String small = String.valueOf(pick(201) - 100);
             return exact && isInteger(column) ? Randomly.fromOptions("-1", "0", "1", "2", "2147483647", "-2147483648", small)
@@ -241,10 +235,10 @@ public class PostgresSRSOracle extends SRSCore<PostgresGlobalState> {
         }
     }
 
-    /** Truth values (1 TRUE, 0 FALSE, 2 UNKNOWN) of the candidates on a sample; null on an expected error, empty on a timeout. */
+    /** Truth values (1 TRUE, 0 FALSE, 2 UNKNOWN) of the candidates on a sample; null on an expected error. */
     @Override
     protected List<byte[]> probe(List<String> candidates, String from, String where) throws SQLException {
-        return SRSSupport.probe(this.state, candidates, from + (where == null ? "" : " WHERE " + where) + " LIMIT " + SAMPLE_ROWS, this.options.getSRSPredicateProbeTimeoutSeconds(), this.errors, PostgresSRSOracle::isTimeout);
+        return SRSProSupport.probe(this.state, candidates, from + (where == null ? "" : " WHERE " + where) + " LIMIT " + SAMPLE_ROWS, 0, this.errors, error -> false);
     }
 
     /** Runs one query of a family and returns its canonical rows; a result is reused within a check. */
@@ -254,7 +248,15 @@ public class PostgresSRSOracle extends SRSCore<PostgresGlobalState> {
         if (rows != null) {
             return rows;
         }
-        rows = SRSSupport.fetch(label(role, query), this.errors, this.state, this.options.getSRSMaxResultRows(), this.attempt, role);
+        long started = System.nanoTime();
+        try {
+            rows = ComparatorHelper.getResultSetAllColumnAsStringExact(label(role, query), this.errors, this.state, true, MAX_ROWS);
+        } catch (IgnoreMeException skipped) {
+            throw skipped.getMessage() == null ? new IgnoreMeException("EXPECTED_QUERY_ERROR:" + errorCategory(((RecordingErrors) this.errors).lastExpected)) : skipped;
+        }
+        if (this.attempt != null) {
+            this.attempt.query(role, rows.size(), System.nanoTime() - started);
+        }
         this.results.put(query, rows);
         return rows;
     }
@@ -271,12 +273,12 @@ public class PostgresSRSOracle extends SRSCore<PostgresGlobalState> {
 
     @Override
     protected boolean isNumeric(Column column) {
-        return Arrays.asList("INT", "DECIMAL", "FLOAT", "REAL").contains(column.type);
+        return column.type.equals("INT") || column.type.equals("FLOAT");
     }
 
     @Override
     protected boolean isText(Column column) {
-        return column.type.equals("TEXT");
+        return column.type.equals("VARCHAR");
     }
 
     /** Numbers compare with numbers; every other type only with itself. */
@@ -290,106 +292,114 @@ public class PostgresSRSOracle extends SRSCore<PostgresGlobalState> {
         return Randomly.fromOptions("WHERE", "ON", "OUTER");
     }
 
-    /** The number of rows on which p is TRUE, in one of PostgreSQL's three spellings. */
+    /** The number of rows on which p is TRUE, in one of DuckDB's three spellings. */
     @Override
     protected String conditionalCount(String p) {
         return Randomly.fromOptions("COUNT(*) FILTER (WHERE " + p + ")", "COUNT(CASE WHEN " + p + " THEN 1 END)", "SUM(CASE WHEN " + p + " THEN 1 ELSE 0 END)");
     }
 
-    /** NATURAL JOIN equates the common columns of X and Y, which needs comparable types. */
     @Override
-    protected boolean naturallyJoinable() {
-        return this.left.columns.stream().allMatch(a -> this.right.columns.stream().allMatch(b -> !a.name.equals(b.name) || compatible(a, b)));
+    protected long rows(Table table) {
+        return Math.max(1L, ((DuckDBTable) table.raw).getNrRows(this.state));
     }
 
     /**
-     * Rule 28, partitioned tables; P is a copy of X PARTITION BY HASH, LIST or RANGE on k with partitions P_p0, P_p1, P_p2.
-     * SELECT * FROM P WHERE p = SELECT * FROM X WHERE p   (partition pruning)
-     * SELECT * FROM P WHERE p = (SELECT * FROM P_p0 WHERE p) UNION ALL (SELECT * FROM P_p1 WHERE p) UNION ALL (SELECT * FROM P_p2 WHERE p)
-     * SELECT * FROM P = (.. WHERE k < v) UNION ALL (.. WHERE k = v) UNION ALL (.. WHERE k > v) UNION ALL (.. WHERE k IS NULL)
+     * Rule 23, limit forms (O1-O3, O6); τ orders by all columns, A = X WHERE p, B = X WHERE q.
+     * O1: SELECT * FROM A ORDER BY τ LIMIT 2147483647 = SELECT * FROM A ORDER BY τ = SELECT * FROM A ORDER BY τ LIMIT ALL
+     * O2: SELECT MIN(a) FROM A = SELECT (SELECT a FROM A WHERE a IS NOT NULL ORDER BY a LIMIT 1); MAX with DESC
+     * O3: SELECT * FROM (SELECT * FROM A ORDER BY τ LIMIT n) s ORDER BY τ LIMIT m = SELECT * FROM A ORDER BY τ LIMIT min(m, n)
+     * O6: SELECT * FROM (A UNION ALL B) ORDER BY τ LIMIT n
+     *     = SELECT * FROM ((SELECT * FROM A ORDER BY τ LIMIT n) UNION ALL (SELECT * FROM B ORDER BY τ LIMIT n)) ORDER BY τ LIMIT n
+     * With --srs-signed-zero-order-check, also: ORDER BY keeps the rows and their zero signs (signbit(v), 1.0 / v), duckdb issue 25417.
      */
-    private void partitionedTables() throws SQLException {
+    private void limitForms() throws SQLException {
         List<Column> scope = this.left.columns;
-        String base = quote(this.left.name);
-        String part = "srs_part_" + this.left.name;
-        String keyName = this.scratch.get(part);
-        if (keyName == null) {
-            Column chosen = Randomly.fromList(scope);
-            String v = literal(chosen, true);
-            String[] bounds = Randomly.fromOptions(new String[] { "HASH", "WITH (MODULUS 3, REMAINDER 0)", "WITH (MODULUS 3, REMAINDER 1)", "WITH (MODULUS 3, REMAINDER 2)" },
-                    new String[] { "LIST", "IN (" + v + ")", "IN (NULL)", null }, new String[] { "RANGE", "FROM (MINVALUE) TO (" + v + ")", "FROM (" + v + ") TO (MAXVALUE)", null });
-            List<String> statements = list("DROP TABLE IF EXISTS " + part, "CREATE TABLE " + part + " (LIKE " + base + ") PARTITION BY " + bounds[0] + " (" + quote(chosen.name) + ")");
-            for (int i = 0; i < 3; ++i) {
-                statements.add("CREATE TABLE " + part + "_p" + i + " PARTITION OF " + part + (bounds[i + 1] == null ? " DEFAULT" : " FOR VALUES " + bounds[i + 1]));
-            }
-            statements.add("INSERT INTO " + part + " SELECT * FROM " + base);
-            keyName = ddl(part, statements.toArray(new String[0])) ? chosen.name : "";
-            this.scratch.put(part, keyName);
+        int width = scope.size();
+        List<String> pq = choose(scope, 2, from(this.left), null);
+        String a = filter(null, pq.get(0), "WHERE");
+        String b = filter(null, pq.get(1), "WHERE");
+        int n = 1 + pick(10);
+        int m = 1 + pick(10);
+        if (this.options.getSRSSignedZeroOrderCheck() && scope.stream().anyMatch(column -> column.type.equals("FLOAT")) && pick(4) == 0) {
+            String v = quote(scope.stream().filter(column -> column.type.equals("FLOAT")).findFirst().get().name);
+            String signs = ") SELECT signbit(v) AS f0, 1.0 / v AS f1 FROM q";
+            this.ids = "O";
+            verify(Check.BAG, "SIGNED_ZERO_ORDER", list("WITH q AS MATERIALIZED (SELECT " + v + " AS v FROM " + quote(this.left.name) + signs),
+                    list("WITH q AS MATERIALIZED (SELECT " + v + " AS v FROM " + quote(this.left.name) + " ORDER BY " + v + signs));
+            return;
         }
-        String name = keyName;
-        Column k = scope.stream().filter(c -> c.name.equals(name)).findFirst().orElseThrow(() -> new IgnoreMeException("SCRATCH_OBJECT"));
-        String select = "SELECT " + cols(scope) + " FROM " + part;
-        String p = choose(scope, 1, " FROM " + base + " l", null).get(0);
-        this.ids = "PT";
-        switch (pick(3)) {
+        switch (pick(4)) {
         case 0:
-            equal(this.ids, scope, select + " l WHERE " + p, "SELECT " + cols(scope) + " FROM " + base + " l WHERE " + p);
+            this.ids = "O1";
+            verify(Check.SEQUENCE, "SYNTHESIS", list(ordered(a, width, " LIMIT 2147483647")), list(ordered(a, width, Randomly.fromOptions("", " LIMIT ALL"))));
             break;
         case 1:
-            relate(this.ids, Form.UNION, scope, list(select + " l WHERE " + p), list(select + "_p0 l WHERE " + p, select + "_p1 l WHERE " + p, select + "_p2 l WHERE " + p));
+            Column c = Randomly.fromList(scope);
+            boolean max = Randomly.getBoolean();
+            String p = Randomly.getBoolean() ? pq.get(0) : col(c) + " " + Randomly.fromOptions("<", "<=", "=", ">=", ">") + " " + literal(c, false);
+            String where = from(this.left) + " WHERE (" + p + ")";
+            equal("O2", Collections.singletonList(c), "SELECT " + (max ? "MAX(" : "MIN(") + col(c) + ") AS f0" + where,
+                    "SELECT (SELECT " + col(c) + where + " AND " + col(c) + " IS NOT NULL ORDER BY " + col(c) + (max ? " DESC" : "") + " LIMIT 1) AS f0");
+            break;
+        case 2:
+            this.ids = "O3";
+            verify(Check.SEQUENCE, "SYNTHESIS", list(ordered(ordered(a, width, " LIMIT " + n), width, " LIMIT " + m)), list(ordered(a, width, " LIMIT " + Math.min(n, m))));
             break;
         default:
-            String c = col(k);
-            String v = literal(k, true);
-            relate(this.ids, Form.UNION, scope, list(select + " l"), list(select + " l WHERE " + c + " < " + v, select + " l WHERE " + c + " = " + v, select + " l WHERE " + c + " > " + v, select + " l WHERE " + c + " IS NULL"));
+            this.ids = "O6";
+            verify(Check.SEQUENCE, "SYNTHESIS", list(ordered(setOp(a, "UNION ALL", b), width, " LIMIT " + n)),
+                    list(ordered(setOp(ordered(a, width, " LIMIT " + n), "UNION ALL", ordered(b, width, " LIMIT " + n)), width, " LIMIT " + n)));
         }
-    }
-
-    /** pgJDBC reports a query-timeout cancellation as SQLSTATE 57014. */
-    private static boolean isTimeout(SQLException error) {
-        return error instanceof SQLTimeoutException || "57014".equals(error.getSQLState());
     }
 
     private boolean isBoolean(Column column) {
         return column.type.equals("BOOLEAN");
     }
 
-    /** Types with MIN and MAX. */
-    private boolean isOrdered(Column column) {
-        return isNumeric(column) || isText(column) || column.type.equals("MONEY") || column.type.equals("INET");
-    }
-
-    /** An input under its alias (C1): the table or view or, one time in five, a filtered derived table with the same columns. */
-    private Table input(PostgresTable raw, String alias) throws SQLException {
-        Table table = new Table(raw, alias, quote(raw.getName()), column -> String.valueOf(column.getType()));
+    /** An input under its alias (any input, Section III-B), without its collated columns: the table or view or, one time in five, a filtered derived table. */
+    private Table input(DuckDBTable raw, String alias) throws SQLException {
+        Table table = new Table(raw, alias, quote(raw.getName()), column -> ((DuckDBCompositeDataType) column.getType()).getPrimitiveDataType().name());
+        prime(table);
+        table.columns.removeIf(column -> this.collated.get(table.name).contains(column.name) || raw.isView() && column.name.equals("rowid"));
         if (table.columns.isEmpty()) {
             throw new IgnoreMeException("NO_COLUMNS");
         }
-        prime(table);
         if (chance(20)) {
-            table.from = "(SELECT * FROM " + table.from + " " + alias + " WHERE " + tree(table.columns, 1, false) + ")";
+            table.from = "(SELECT " + star(table) + " FROM " + table.from + " " + alias + " WHERE " + tree(table.columns, 1, false) + ")";
         }
         return table;
     }
 
-    /** Reads the declared column types of a table and samples 16 of its rows for data-aware literals, once per schema. */
+    /** The columns of an input under their own names; unlike *, this keeps the rowid pseudo-column of a base table. */
+    @Override
+    protected String star(Table table) {
+        return table.columns.stream().map(this::col).collect(Collectors.joining(", "));
+    }
+
+    /** Reads the declared column types and COLLATE clauses of a table and samples 16 of its rows for data-aware literals, once per schema. */
     void prime(Table table) throws SQLException {
-        if (!this.primed.add(table.name)) {
+        if (this.collated.containsKey(table.name)) {
             return;
         }
+        Set<String> collations = new HashSet<>();
+        this.collated.put(table.name, collations);
         try (Statement statement = this.state.getConnection().createStatement()) {
-            try (ResultSet types = statement.executeQuery("SELECT attname, format_type(atttypid, atttypmod) FROM pg_attribute WHERE attrelid = '" + quote(table.name) + "'::regclass AND attnum > 0 AND NOT attisdropped")) {
+            try (ResultSet types = statement.executeQuery("SELECT c.column_name, c.data_type, t.sql FROM duckdb_columns() c LEFT JOIN duckdb_tables() t ON t.table_name = c.table_name WHERE c.table_name = '"
+                    + table.name + "'")) {
                 while (types.next()) {
                     this.sqlTypes.put(table.name + "." + types.getString(1), types.getString(2));
+                    if (String.valueOf(types.getString(3)).matches("(?s).*\\b" + types.getString(1) + "\"? VARCHAR COLLATE.*")) {
+                        collations.add(types.getString(1));
+                    }
                 }
             }
-        }
-        try (Statement statement = this.state.getConnection().createStatement();
-                ResultSet result = statement.executeQuery("SELECT " + table.columns.stream().map(c -> quote(c.name)).collect(Collectors.joining(", ")) + " FROM " + quote(table.name) + " LIMIT 16")) {
-            while (result.next()) {
-                for (int i = 0; i < table.columns.size(); ++i) {
-                    Column column = table.columns.get(i);
-                    observe(column, isBoolean(column) || isNumeric(column) && !column.type.equals("DECIMAL") ? result.getObject(i + 1) : result.getString(i + 1));
+            try (ResultSet result = statement.executeQuery("SELECT " + table.columns.stream().map(c -> quote(c.name)).collect(Collectors.joining(", ")) + " FROM " + quote(table.name) + " LIMIT 16")) {
+                while (result.next()) {
+                    this.nonEmpty.add(table.name);
+                    for (int i = 0; i < table.columns.size(); ++i) {
+                        Column column = table.columns.get(i);
+                        observe(column, column.type.equals("DATE") || column.type.equals("TIMESTAMP") ? result.getString(i + 1) : result.getObject(i + 1));
+                    }
                 }
             }
         } catch (SQLException error) {
@@ -399,83 +409,60 @@ public class PostgresSRSOracle extends SRSCore<PostgresGlobalState> {
         }
     }
 
-    /**
-     * Runs statements that build a scratch object or change a planner setting, and records them for the reproduction
-     * log; returns false, now and for later checks, when PostgreSQL rejects one of them.
-     */
-    private boolean ddl(String name, String... statements) throws SQLException {
-        this.scratch.put(name, "");
-        try (Statement statement = this.state.getConnection().createStatement()) {
-            for (String sql : statements) {
-                this.state.getState().logStatement(sql);
-                statement.execute(sql);
-            }
-        } catch (SQLException rejected) {
-            return false;
-        }
-        return true;
-    }
-
-    /** The number of rows of a table or view, counted once per schema up to the input limit; unknown counts as too large. */
-    private long rows(String table) throws SQLException {
-        Long known = this.sizes.get(table);
-        if (known == null) {
-            try (Statement statement = this.state.getConnection().createStatement()) {
-                statement.setQueryTimeout(this.options.getSRSPredicateProbeTimeoutSeconds());
-                try (ResultSet result = statement.executeQuery("SELECT COUNT(*) FROM (SELECT 1 FROM " + quote(table) + " LIMIT " + (this.options.getSRSMaxInputRows() + 1) + ") srs_size")) {
-                    known = result.next() ? result.getLong(1) : 0L;
-                }
-            } catch (SQLException error) {
-                if (!isTimeout(error) && (error.getMessage() == null || !this.errors.errorIsExpected(error.getMessage()))) {
-                    throw error;
-                }
-                known = Long.MAX_VALUE;
-            }
-            this.sizes.put(table, known);
-        }
-        return known;
-    }
-
-    /** Turns an observed value into a literal of the column's type; numeric specials (NaN, Infinity) keep their type by a cast. */
+    /** Turns an observed value into a literal of the column's type; temporal values are read as text so that the JVM time zone does not shift them. */
     private void observe(Column column, Object value) {
         if (value == null) {
             return;
         }
-        String text = value.toString();
         String literal;
         if (isBoolean(column)) {
-            literal = Boolean.parseBoolean(text) || "t".equals(text) ? "TRUE" : "FALSE";
-        } else if (!isNumeric(column)) {
-            literal = "'" + text.replace("'", "''") + "'";
-        } else if (text.equals("NaN") || text.endsWith("Infinity")) {
-            if (isInteger(column)) {
-                return;
-            }
-            literal = "CAST('" + text + "' AS " + (column.type.equals("DECIMAL") ? "NUMERIC" : column.type.equals("FLOAT") ? "DOUBLE PRECISION" : "REAL") + ")";
-        } else {
+            literal = Boolean.parseBoolean(value.toString()) ? "TRUE" : "FALSE";
+        } else if (isNumeric(column)) {
             try {
-                literal = new BigDecimal(text).stripTrailingZeros().toPlainString();
-            } catch (NumberFormatException notNumeric) {
+                literal = new BigDecimal(value.toString()).stripTrailingZeros().toPlainString();
+            } catch (NumberFormatException notFinite) {
                 return;
             }
+        } else {
+            literal = (isText(column) ? "" : column.type + " ") + "'" + value.toString().replace("'", "''") + "'";
         }
-        SRSSupport.remember(this.observed, column, literal);
+        SRSProSupport.remember(this.observed, column, literal);
     }
 
-    /** J17 and J18 join on a = b [AND θ], because PostgreSQL's FULL JOIN needs a hash- or merge-joinable condition. */
-    @Override
-    protected boolean fullJoinNeedsEquality() {
-        return true;
+    /** The error class at the head of a DuckDB message (inside the driver's wrapper, if any), for the skip statistics. */
+    static String errorCategory(String message) {
+        if (message == null) {
+            return "UNKNOWN";
+        }
+        int wrapped = message.indexOf("pending query result");
+        int inner = wrapped < 0 ? -1 : message.indexOf("Error:", wrapped);
+        if (inner >= 0) {
+            message = message.substring(inner + "Error:".length()).trim();
+        }
+        int colon = message.indexOf(':');
+        return (colon > 0 && colon <= 40 ? message.substring(0, colon) : "OTHER").trim().toUpperCase(java.util.Locale.ROOT).replaceAll("[^A-Z0-9]+", "_");
     }
 
     @Override
-    protected boolean nonEmptyBase(Table table) throws SQLException {
-        return rows(table.name) > 0 && table.from.equals(quote(table.name));
+    protected boolean contextInOn(String context) {
+        return !context.startsWith("EXISTS");
     }
 
     @Override
-    protected long rows(Table table) throws SQLException {
-        return Math.max(1, rows(table.name));
+    protected boolean naturallyJoinable() {
+        return !shared(this.left).isEmpty() && !shared(this.right).isEmpty();
+    }
+
+    @Override
+    protected List<Column> naturalColumns(Table table) {
+        return shared(table);
+    }
+
+    /** FROM a NATURAL JOIN b; an input is projected to its NATURAL JOIN columns unless it is a base table that has only those. */
+    @Override
+    protected String natural(Table a, Table b) {
+        return " FROM " + Stream.of(a, b).map(t -> (t.from.startsWith("(") || shared(t).size() < stored(t).size()
+                ? "(SELECT " + shared(t).stream().map(this::col).collect(Collectors.joining(", ")) + " FROM " + t.from + " " + t.alias + ")" : t.from) + " " + t.alias).collect(Collectors.joining(" NATURAL JOIN "));
     }
 
     /**
@@ -577,8 +564,7 @@ public class PostgresSRSOracle extends SRSCore<PostgresGlobalState> {
         String t = " FROM (" + keyValue(this.left, k, v, bucket, false) + ") t";
         String group = "SELECT t.k AS f0, " + HOLE + " AS f1" + t + " GROUP BY t.k";
         List<Column> pair = Arrays.asList(bucket ? null : k, null);
-        int variant = pick(5);
-        switch (variant == 1 && !isOrdered(v) ? 0 : variant) {
+        switch (pick(5)) {
         case 0:
             equal("A1", Arrays.asList(bucket ? null : k, v), "SELECT t.k AS f0, t.v AS f1" + t + " GROUP BY t.k, t.v", "SELECT DISTINCT t.k AS f0, t.v AS f1" + t);
             break;
@@ -628,7 +614,7 @@ public class PostgresSRSOracle extends SRSCore<PostgresGlobalState> {
 
     /** Input T(k, v) of the aggregate rules: key (as it is, bucketed, or as text) and value of a table, optionally all-NULL, filtered and duplicated. */
     private String keyValue(Table table, Column k, Column v, boolean bucket, boolean text) {
-        String key = bucket ? "CASE WHEN " + col(k) + " IS NULL THEN NULL ELSE " + col(k) + " % 3 END" : text ? "CAST(" + col(k) + " AS TEXT)" : col(k);
+        String key = bucket ? "CASE WHEN " + col(k) + " IS NULL THEN NULL ELSE " + col(k) + " % 3 END" : text ? "CAST(" + col(k) + " AS VARCHAR)" : col(k);
         int filter = pick(4);
         String base = "SELECT " + key + " AS k, " + (pick(5) == 0 ? nullOf(v) : col(v)) + " AS v" + from(table) + (filter == 0 ? " WHERE " + col(k) + " IS NOT NULL" : filter == 1 ? " WHERE " + predicate(table.columns) : "");
         return pick(4) == 0 ? base + " UNION ALL " + base : base;
@@ -647,8 +633,8 @@ public class PostgresSRSOracle extends SRSCore<PostgresGlobalState> {
         int variant = pick(3);
         if (variant == 0) {
             String theta = tree(both(), 1 + pick(2), true);
-            String dx = "(SELECT DISTINCT * FROM " + this.left.from + " l) l";
-            String dy = "(SELECT DISTINCT * FROM " + this.right.from + " r) r";
+            String dx = "(SELECT DISTINCT " + star(this.left) + " FROM " + this.left.from + " l) l";
+            String dy = "(SELECT DISTINCT " + star(this.right) + " FROM " + this.right.from + " r) r";
             String type = Randomly.fromOptions("INNER", "LEFT", "SEMI", "ANTI");
             if (type.equals("INNER") || type.equals("LEFT")) {
                 String select = "SELECT DISTINCT " + cols(both());
@@ -672,48 +658,6 @@ public class PostgresSRSOracle extends SRSCore<PostgresGlobalState> {
             String grouped = "SELECT t.k AS f0, " + aggregates("t.v", v, false) + " FROM (" + HOLE + ") t GROUP BY t.k";
             equal("A9", aggregateOutput(k, v), grouped.replace(HOLE, setOp(branch + qr.get(0), "UNION ALL", branch + qr.get(1))), "SELECT g.f0, " + aggregates(null, v, true) + " FROM ("
                     + setOp(grouped.replace(HOLE, branch + qr.get(0)), "UNION ALL", grouped.replace(HOLE, branch + qr.get(1))) + ") g GROUP BY g.f0");
-        }
-    }
-
-    /**
-     * Rule 23, limit forms (O1-O3, O6); τ orders by all columns, A = X WHERE p, B = X WHERE q.
-     * O1: SELECT * FROM A ORDER BY τ LIMIT 2147483647 = SELECT * FROM A ORDER BY τ = SELECT * FROM A ORDER BY τ LIMIT ALL
-     * O2: SELECT MIN(a) FROM A = SELECT (SELECT a FROM A WHERE a IS NOT NULL ORDER BY a LIMIT 1); MAX with DESC
-     * O3: SELECT * FROM (SELECT * FROM A ORDER BY τ LIMIT n) s ORDER BY τ LIMIT m = SELECT * FROM A ORDER BY τ LIMIT min(m, n)
-     * O6: SELECT * FROM (A UNION ALL B) ORDER BY τ LIMIT n
-     *     = SELECT * FROM ((SELECT * FROM A ORDER BY τ LIMIT n) UNION ALL (SELECT * FROM B ORDER BY τ LIMIT n)) ORDER BY τ LIMIT n
-     */
-    private void limitForms() throws SQLException {
-        List<Column> scope = this.left.columns;
-        int width = scope.size();
-        List<String> pq = choose(scope, 2, from(this.left), null);
-        String a = filter(null, pq.get(0), "WHERE");
-        String b = filter(null, pq.get(1), "WHERE");
-        int n = 1 + pick(10);
-        int m = 1 + pick(10);
-        List<Column> orderable = scope.stream().filter(this::isOrdered).collect(Collectors.toList());
-        int variant = pick(4);
-        switch (variant == 1 && orderable.isEmpty() ? 0 : variant) {
-        case 0:
-            this.ids = "O1";
-            verify(Check.SEQUENCE, "SYNTHESIS", list(ordered(a, width, " LIMIT 2147483647")), list(ordered(a, width, Randomly.fromOptions("", " LIMIT ALL"))));
-            break;
-        case 1:
-            Column c = Randomly.fromList(orderable);
-            boolean max = Randomly.getBoolean();
-            String p = Randomly.getBoolean() ? pq.get(0) : col(c) + " " + Randomly.fromOptions("<", "<=", "=", ">=", ">") + " " + literal(c, false);
-            String where = from(this.left) + " WHERE (" + p + ")";
-            equal("O2", Collections.singletonList(c), "SELECT " + (max ? "MAX(" : "MIN(") + col(c) + ") AS f0" + where,
-                    "SELECT (SELECT " + col(c) + where + " AND " + col(c) + " IS NOT NULL ORDER BY " + col(c) + (max ? " DESC" : "") + " LIMIT 1) AS f0");
-            break;
-        case 2:
-            this.ids = "O3";
-            verify(Check.SEQUENCE, "SYNTHESIS", list(ordered(ordered(a, width, " LIMIT " + n), width, " LIMIT " + m)), list(ordered(a, width, " LIMIT " + Math.min(n, m))));
-            break;
-        default:
-            this.ids = "O6";
-            verify(Check.SEQUENCE, "SYNTHESIS", list(ordered(setOp(a, "UNION ALL", b), width, " LIMIT " + n)),
-                    list(ordered(setOp(ordered(a, width, " LIMIT " + n), "UNION ALL", ordered(b, width, " LIMIT " + n)), width, " LIMIT " + n)));
         }
     }
 
@@ -742,11 +686,11 @@ public class PostgresSRSOracle extends SRSCore<PostgresGlobalState> {
      */
     private void projectionCascade() throws SQLException {
         String theta = theta();
-        String type = Randomly.fromOptions("INNER", "LEFT", "RIGHT", "CROSS", naturallyJoinable() ? "NATURAL" : "INNER", "SEMI", "ANTI");
+        String type = Randomly.fromOptions("INNER", "LEFT", "RIGHT", "CROSS", shared(this.left).isEmpty() || shared(this.right).isEmpty() ? "INNER" : "NATURAL", "SEMI", "ANTI");
         boolean subquery = type.equals("SEMI") || type.equals("ANTI");
-        List<Column> wide = subquery ? this.left.columns : both();
+        List<Column> wide = subquery ? this.left.columns : type.equals("NATURAL") ? storedBoth() : both();
         String from = subquery ? from(this.left) + " WHERE " + (type.equals("ANTI") ? "NOT " : "") + exists(theta)
-                : type.equals("NATURAL") ? join(type, null) : type.equals("CROSS") ? join(type, null) + " WHERE " + theta : join(type, theta);
+                : type.equals("NATURAL") ? natural(this.left, this.right) : type.equals("CROSS") ? join(type, null) + " WHERE " + theta : join(type, theta);
         List<Integer> kept = Randomly.nonEmptySubset(IntStream.range(0, wide.size()).boxed().collect(Collectors.toList()));
         List<Column> narrow = kept.stream().map(wide::get).collect(Collectors.toList());
         String names = IntStream.range(0, kept.size()).mapToObj(i -> "w.f" + kept.get(i) + " AS f" + i).collect(Collectors.joining(", "));
@@ -755,18 +699,50 @@ public class PostgresSRSOracle extends SRSCore<PostgresGlobalState> {
                 "WITH w AS " + Randomly.fromOptions("", "MATERIALIZED ", "NOT MATERIALIZED ") + "(" + inner + ") SELECT " + names + " FROM w");
     }
 
-    /** COUNT(*) and, where the type has them, MIN, MAX and (integers only) SUM of a value as f1..; outer combines the same aggregates of a finer grouping g. */
+    /** COUNT(*), MIN, MAX and (integers only) SUM of a value as f1..; outer combines the same aggregates of a finer grouping g. */
     private String aggregates(String value, Column v, boolean outer) {
         String sum = isInteger(v) ? (outer ? ", SUM(g.f4) AS f4" : ", SUM(" + value + ") AS f4") : "";
-        String range = !isOrdered(v) ? "" : outer ? ", MIN(g.f2) AS f2, MAX(g.f3) AS f3" : ", MIN(" + value + ") AS f2, MAX(" + value + ") AS f3";
-        return (outer ? "SUM(g.f1) AS f1" : "COUNT(*) AS f1") + range + sum;
+        return outer ? "SUM(g.f1) AS f1, MIN(g.f2) AS f2, MAX(g.f3) AS f3" + sum : "COUNT(*) AS f1, MIN(" + value + ") AS f2, MAX(" + value + ") AS f3" + sum;
     }
 
     private List<Column> aggregateOutput(Column k, Column v) {
-        return !isOrdered(v) ? Arrays.asList(k, null) : isInteger(v) ? Arrays.asList(k, null, v, v, null) : Arrays.asList(k, null, v, v);
+        return isInteger(v) ? Arrays.asList(k, null, v, v, null) : Arrays.asList(k, null, v, v);
     }
 
     private static String distinct(String query) {
         return "SELECT DISTINCT * FROM (" + query + ") s";
+    }
+
+    /** The columns X or Y gives to a NATURAL JOIN: no rowid, and no column whose namesake in the other input has an incomparable type. */
+    private List<Column> shared(Table table) {
+        Table other = table == this.left ? this.right : this.left;
+        return table.columns.stream().filter(c -> !c.name.equals("rowid") && other.columns.stream().allMatch(o -> !o.name.equals(c.name) || compatible(c, o))).collect(Collectors.toList());
+    }
+
+    private List<Column> storedBoth() {
+        return concat(shared(this.left), shared(this.right));
+    }
+
+    /** The columns that a copy of the table holds: all but the rowid pseudo-column. */
+    private static List<Column> stored(Table table) {
+        List<Column> columns = table.columns.stream().filter(column -> !column.name.equals("rowid")).collect(Collectors.toList());
+        if (columns.isEmpty()) {
+            throw new IgnoreMeException("NO_COLUMNS");
+        }
+        return columns;
+    }
+
+    private static final class RecordingErrors extends ExpectedErrors {
+        private static final long serialVersionUID = 1L;
+        String lastExpected;
+
+        @Override
+        public boolean errorIsExpected(String error) {
+            boolean expected = super.errorIsExpected(error);
+            if (expected) {
+                this.lastExpected = error;
+            }
+            return expected;
+        }
     }
 }

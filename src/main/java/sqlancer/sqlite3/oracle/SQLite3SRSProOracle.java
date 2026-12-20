@@ -1,13 +1,13 @@
 package sqlancer.sqlite3.oracle;
 
-import static sqlancer.common.oracle.SRSSupport.and;
-import static sqlancer.common.oracle.SRSSupport.chance;
-import static sqlancer.common.oracle.SRSSupport.concat;
-import static sqlancer.common.oracle.SRSSupport.is;
-import static sqlancer.common.oracle.SRSSupport.list;
-import static sqlancer.common.oracle.SRSSupport.not;
-import static sqlancer.common.oracle.SRSSupport.or;
-import static sqlancer.common.oracle.SRSSupport.pick;
+import static sqlancer.common.oracle.SRSProSupport.and;
+import static sqlancer.common.oracle.SRSProSupport.chance;
+import static sqlancer.common.oracle.SRSProSupport.concat;
+import static sqlancer.common.oracle.SRSProSupport.is;
+import static sqlancer.common.oracle.SRSProSupport.list;
+import static sqlancer.common.oracle.SRSProSupport.not;
+import static sqlancer.common.oracle.SRSProSupport.or;
+import static sqlancer.common.oracle.SRSProSupport.pick;
 
 import java.math.BigDecimal;
 import java.sql.SQLException;
@@ -27,13 +27,13 @@ import java.util.stream.Stream;
 import sqlancer.ComparatorHelper;
 import sqlancer.IgnoreMeException;
 import sqlancer.Randomly;
-import sqlancer.common.oracle.SRSStatistics;
-import sqlancer.common.oracle.SRSSupport;
-import sqlancer.common.oracle.SRSSupport.Check;
-import sqlancer.common.oracle.SRSSupport.Column;
-import sqlancer.common.oracle.SRSSupport.Form;
-import sqlancer.common.oracle.SRSSupport.Rule;
-import sqlancer.common.oracle.SRSSupport.Table;
+import sqlancer.common.oracle.SRSProStatistics;
+import sqlancer.common.oracle.SRSProSupport;
+import sqlancer.common.oracle.SRSProSupport.Check;
+import sqlancer.common.oracle.SRSProSupport.Column;
+import sqlancer.common.oracle.SRSProSupport.Form;
+import sqlancer.common.oracle.SRSProSupport.Rule;
+import sqlancer.common.oracle.SRSProSupport.Table;
 import sqlancer.common.oracle.TestOracle;
 import sqlancer.common.query.ExpectedErrors;
 import sqlancer.sqlite3.SQLite3Errors;
@@ -58,7 +58,7 @@ import sqlancer.sqlite3.schema.SQLite3Schema.SQLite3Table;
  * Prototype rule -> rule: 1->15, 2->14, 3->10, 4,5->8, 6,7->9, 8->25, 9->17, 10->12, 11->13, 12->3, 13->2,4, 14->4,
  * 15,16,19->1, 17->5, 18->6, 20->7, 21,22->21, 23->20.
  */
-public class SQLite3SRSOracle implements TestOracle<SQLite3GlobalState> {
+public class SQLite3SRSProOracle implements TestOracle<SQLite3GlobalState> {
     private static final int[] RULES = IntStream.rangeClosed(1, 25).toArray();
     private static final int MAX_ROWS = 100000;
     private static final int CANDIDATES = 8;
@@ -69,8 +69,8 @@ public class SQLite3SRSOracle implements TestOracle<SQLite3GlobalState> {
     private final SQLite3GlobalState state;
     private final SQLite3Options options;
     private final ExpectedErrors errors = new ExpectedErrors();
-    private final SRSStatistics statistics;
-    private SRSStatistics.Attempt attempt;
+    private final SRSProStatistics statistics;
+    private SRSProStatistics.Attempt attempt;
     private final Map<String, List<String>> observed = new HashMap<>();
     private final Set<String> nonEmpty = new HashSet<>();
     private final Map<String, List<List<String>>> results = new HashMap<>();
@@ -85,10 +85,10 @@ public class SQLite3SRSOracle implements TestOracle<SQLite3GlobalState> {
     private int rule;
     private String ids;
 
-    public SQLite3SRSOracle(SQLite3GlobalState state) {
+    public SQLite3SRSProOracle(SQLite3GlobalState state) {
         this.state = state;
         this.options = state.getDbmsSpecificOptions();
-        this.statistics = this.options.getSRSStatistics() ? SRSStatistics.process("SQLite3") : null;
+        this.statistics = this.options.getSRSProStatistics() ? SRSProStatistics.process("SQLite3") : null;
         this.errors.addAll(SQLite3Errors.getExpectedExpressionErrors().stream().filter(error -> !error.equals("[SQLITE_ERROR] SQL error or missing database")).collect(Collectors.toList()));
         SQLite3Errors.addQueryErrors(this.errors);
         this.errors.addAll(Arrays.asList("interrupted", "too many terms in compound SELECT", "Expression tree is too large", "at most 64 tables in a join"));
@@ -96,7 +96,7 @@ public class SQLite3SRSOracle implements TestOracle<SQLite3GlobalState> {
 
     @Override
     public void check() throws SQLException {
-        SRSSupport.counted(this.statistics, attempt -> this.attempt = attempt, this::checkInternal);
+        SRSProSupport.counted(this.statistics, attempt -> this.attempt = attempt, this::checkInternal);
     }
 
     /** Draws the inputs X, Y, Z and one rule, then runs the rule. */
@@ -120,7 +120,7 @@ public class SQLite3SRSOracle implements TestOracle<SQLite3GlobalState> {
         this.extra = input(Randomly.fromList(tables), "z");
         this.inner = Randomly.fromOptions("INNER JOIN", "JOIN", "CROSS JOIN");
         this.results.clear();
-        this.rule = SRSSupport.rule(this.options.getSRSRule(), RULES, this.attempt);
+        this.rule = SRSProSupport.rule(this.options.getSRSRule(), RULES, this.attempt);
         Rule[] rules = { this::filterForms, this::filterIntersection, this::filterDisjointness, this::filterPartition, this::filterAcrossSetOperations,
                 this::filterAcrossJoins, this::filterAcrossGrouping, this::joinCommutation, this::joinForms, this::semiJoinForms, this::outerJoinSimplification,
                 this::outerJoinIntersection, this::semiAntiDisjointness, this::semiAntiPartition, this::outerJoinDecomposition, this::joinReassociation,
@@ -170,7 +170,7 @@ public class SQLite3SRSOracle implements TestOracle<SQLite3GlobalState> {
                 String count = "SELECT " + col(k) + " AS f0, COUNT(CASE WHEN " + HOLE + " THEN 1 END) AS f1" + from + " GROUP BY " + col(k);
                 equal(this.ids, Arrays.asList(k, null), count.replace(HOLE, e[0]), count.replace(HOLE, e[1]));
             } else if (variant == 5 && isNumeric(k)) {
-                List<Column> ks = Randomly.nonEmptySubset(scope.stream().filter(SQLite3SRSOracle::isNumeric).collect(Collectors.toList()));
+                List<Column> ks = Randomly.nonEmptySubset(scope.stream().filter(SQLite3SRSProOracle::isNumeric).collect(Collectors.toList()));
                 String ordered = "SELECT DISTINCT " + cols(ks) + from + " WHERE " + HOLE + " ORDER BY " + IntStream.rangeClosed(1, ks.size()).mapToObj(String::valueOf).collect(Collectors.joining(", "))
                         + " LIMIT " + (1 + pick(10));
                 verify(Check.SEQUENCE, "SYNTHESIS", list(ordered.replace(HOLE, e[0])), list(ordered.replace(HOLE, e[1])));
@@ -393,7 +393,7 @@ public class SQLite3SRSOracle implements TestOracle<SQLite3GlobalState> {
         if (pick(4) == 0 && !shared(this.left).isEmpty() && !shared(this.right).isEmpty()) {
             List<String> common = shared(this.left).stream().map(c -> c.name).filter(name -> shared(this.right).stream().anyMatch(c -> c.name.equals(name))).collect(Collectors.toList());
             String on = common.stream().map(name -> "l." + quote(name) + " = r." + quote(name)).collect(Collectors.joining(" AND "));
-            String using = common.stream().map(SQLite3SRSOracle::quote).collect(Collectors.joining(", "));
+            String using = common.stream().map(SQLite3SRSProOracle::quote).collect(Collectors.joining(", "));
             select = "SELECT " + cols(storedBoth());
             if (common.isEmpty()) {
                 equal("J6", storedBoth(), select + natural(this.left, this.right), select + join("CROSS", null));
@@ -891,7 +891,7 @@ public class SQLite3SRSOracle implements TestOracle<SQLite3GlobalState> {
         if (scope.isEmpty()) {
             throw new IgnoreMeException("NO_COLUMNS");
         }
-        return SRSSupport.tree(atoms, () -> atom(scope, safe));
+        return SRSProSupport.tree(atoms, () -> atom(scope, safe));
     }
 
     /**
@@ -909,7 +909,7 @@ public class SQLite3SRSOracle implements TestOracle<SQLite3GlobalState> {
                         sql = rebind(sql, column.raw.getFullQualifiedName(), col(column));
                         sql = rebind(sql, quote(column.table.name) + "." + quote(column.name), col(column));
                     }
-                    if (!sql.isEmpty() && SRSSupport.isRepeatable(sql) && probe(Collections.singletonList(sql), from, null) != null) {
+                    if (!sql.isEmpty() && SRSProSupport.isRepeatable(sql) && probe(Collections.singletonList(sql), from, null) != null) {
                         return sql;
                     }
                 } catch (IgnoreMeException | SQLException rejected) {
@@ -928,12 +928,12 @@ public class SQLite3SRSOracle implements TestOracle<SQLite3GlobalState> {
     private List<String> choose(List<Column> scope, int arity, String from, String where) throws SQLException {
         boolean raw = chance(this.options.getSRSPredicateRawProbability());
         List<String> candidates = Stream.generate(() -> predicate(scope)).limit(raw ? arity : CANDIDATES).collect(Collectors.toList());
-        return raw ? candidates : SRSSupport.choose(candidates, arity, sample -> probe(sample, from, where));
+        return raw ? candidates : SRSProSupport.choose(candidates, arity, sample -> probe(sample, from, where));
     }
 
     /** Truth values (1 TRUE, 0 FALSE, 2 UNKNOWN) of the candidates on a sample; null on an expected error. */
     List<byte[]> probe(List<String> candidates, String from, String where) throws SQLException {
-        return SRSSupport.probe(this.state, candidates, from + (where == null ? "" : " WHERE " + where) + " LIMIT " + SAMPLE_ROWS, this.options.getSRSPredicateProbeTimeoutSeconds(), this.errors,
+        return SRSProSupport.probe(this.state, candidates, from + (where == null ? "" : " WHERE " + where) + " LIMIT " + SAMPLE_ROWS, this.options.getSRSPredicateProbeTimeoutSeconds(), this.errors,
                 error -> String.valueOf(error.getMessage()).contains("SQLITE_INTERRUPT"));
     }
 
@@ -1087,10 +1087,102 @@ public class SQLite3SRSOracle implements TestOracle<SQLite3GlobalState> {
     private void relate(String ids, Form form, List<Column> out, List<String> left, List<String> right) throws SQLException {
         this.ids = ids;
         verify(form == Form.INTERSECT ? Check.INTERSECTION : form == Form.DISJOINT ? Check.DISJOINT : Check.BAG, "SYNTHESIS", left, right);
+        if (form != Form.DISJOINT && chance(25) && refine(form, out, left, right)) {
+            return;
+        }
         if (Randomly.getBoolean()) {
             propagate(form, out, left, right);
         }
     }
+
+    /**
+     * Refinement (Proposition 3(2)): applies a rule whose fragments filter each row on its own (P27, P28 or P30) to the
+     * fragments of the rule just checked, so that each part of one rule splits by the parts of the other, checks the
+     * relation over the pairs of parts and, for every second family, propagates it. With W the UNION ALL of either side:
+     * EQUAL or UNION with P27/P28: σ_b1(W) INTERSECT ALL σ_b2(R) = σ_{b1∧b2}(R) for any query R of the family
+     *   (e.g., P28 refines J15 into σ_{a>=v}(X) ∩ σ_{a<=v}(X ⋉ Y) = σ_{a=v}(X ⋉ Y))
+     * INTERSECT (L = R0 ∩ R1) with P27/P28: σ_{b1∧b2}(L) = σ_b1(R0) INTERSECT ALL σ_b2(R1)
+     * EQUAL or UNION with P30: some queries of the family split into their parts WHERE p, WHERE NOT (p), WHERE (p) IS UNKNOWN
+     * The filters read the output columns, so they apply to every rule alike. The intersections need faithful columns,
+     * as a bag intersection matches rows by their reported values. Returns false if no filter can read the output.
+     */
+    private boolean refine(Form form, List<Column> out, List<String> left, List<String> right) throws SQLException {
+        List<Column> known = out.stream().filter(c -> c != null && !c.lossy).collect(Collectors.toList());
+        if (known.isEmpty()) {
+            return false;
+        }
+        String base = this.ids;
+        boolean intersect = SRSProSupport.signless(out) && (form == Form.INTERSECT || Randomly.getBoolean());
+        if (form == Form.INTERSECT && !intersect) {
+            return false;
+        }
+        Form refined;
+        List<String> l;
+        List<String> r;
+        if (intersect) {
+            String[] b;
+            if (Randomly.getBoolean()) {
+                String[] o = comparison(known);
+                b = new String[] { o[0] + " >= " + o[1], o[0] + " <= " + o[1], o[0] + " = " + o[1] };
+                this.ids = base + "*P28";
+            } else {
+                String p = predicate(known);
+                String q = predicate(known);
+                b = new String[] { p, q, and(p, q) };
+                this.ids = base + "*P27";
+            }
+            if (Randomly.getBoolean()) {
+                b = new String[] { b[1], b[0], b[2] };
+            }
+            if (form == Form.INTERSECT) {
+                l = list(where(left.get(0), b[2], out));
+                r = list(where(right.get(0), b[0], out), where(right.get(1), b[1], out));
+            } else {
+                // R is a sub-bag of the UNION ALL W of either side; W is taken from the side that R is not on, if it can be
+                boolean fromLeft = Randomly.getBoolean();
+                String part = Randomly.fromList(fromLeft ? left : right);
+                List<String> whole = fromLeft ? right : left;
+                String w = whole.size() == 1 ? whole.get(0) : unionAll(whole);
+                l = list(where(part, b[2], out));
+                r = Randomly.getBoolean() ? list(where(w, b[0], out), where(part, b[1], out)) : list(where(part, b[1], out), where(w, b[0], out));
+            }
+            refined = Form.INTERSECT;
+        } else {
+            String p = predicate(known);
+            String[] parts = { p, not(p), unknown(p) };
+            int forced = pick(left.size() + right.size());
+            l = split(left, parts, out, forced);
+            r = split(right, parts, out, forced - left.size());
+            refined = Form.UNION;
+            this.ids = base + "*P30";
+        }
+        verify(refined == Form.INTERSECT ? Check.INTERSECTION : Check.BAG, "REFINE", l, r);
+        if (Randomly.getBoolean()) {
+            propagate(refined, out, l, r);
+        }
+        return true;
+    }
+
+    /** The queries with each one either kept or replaced by its filtered parts; the query at index forced is always split. */
+    private List<String> split(List<String> queries, String[] parts, List<Column> out, int forced) {
+        List<String> result = new ArrayList<>();
+        for (int i = 0; i < queries.size(); ++i) {
+            if (i == forced || Randomly.getBoolean()) {
+                for (String part : parts) {
+                    result.add(where(queries.get(i), part, out));
+                }
+            } else {
+                result.add(queries.get(i));
+            }
+        }
+        return result;
+    }
+
+    /** The query filtered on its output by a predicate written over the source columns given by out. */
+    private String where(String query, String p, List<Column> out) {
+        return "SELECT t.* FROM (" + query + ") t WHERE " + onOutput(p, out, "t");
+    }
+
 
     /**
      * Propagation (Section 4.2): extends every query of the family by the same shared operations, in execution order,
@@ -1114,7 +1206,7 @@ public class SQLite3SRSOracle implements TestOracle<SQLite3GlobalState> {
             String a = restrict(l.get(0), out);
             String b = restrict(r.get(0), out);
             verify(Check.DISJOINT, path + ">RESTRICT", list(a), list(b));
-            if (SRSSupport.signless(out)) {
+            if (SRSProSupport.signless(out)) {
                 ComparatorHelper.assumeResultSetIsEmpty(execute(path + ">INTERSECT", setOp(a, "INTERSECT", b)), label(path + ">INTERSECT", setOp(a, "INTERSECT", b)), this.state);
             }
             return;
@@ -1137,8 +1229,8 @@ public class SQLite3SRSOracle implements TestOracle<SQLite3GlobalState> {
         if (operation == 0) {
             verify(check, path.toString(), l, r);
         } else if (operation == 1) {
-            verify(form == Form.UNION ? Check.SET : check, path + ">DISTINCT", l.stream().map(SQLite3SRSOracle::distinct).collect(Collectors.toList()),
-                    r.stream().map(SQLite3SRSOracle::distinct).collect(Collectors.toList()));
+            verify(form == Form.UNION ? Check.SET : check, path + ">DISTINCT", l.stream().map(SQLite3SRSProOracle::distinct).collect(Collectors.toList()),
+                    r.stream().map(SQLite3SRSProOracle::distinct).collect(Collectors.toList()));
         } else if (operation == 2) {
             List<Integer> keys = Randomly.nonEmptySubset(IntStream.range(0, width).boxed().collect(Collectors.toList()), 1 + pick(Math.min(width, 2)));
             List<Integer> values = IntStream.range(0, width).filter(i -> !keys.contains(i) && out.get(i) != null && isNumeric(out.get(i))).boxed().collect(Collectors.toList());
@@ -1268,15 +1360,15 @@ public class SQLite3SRSOracle implements TestOracle<SQLite3GlobalState> {
 
     /** Results checking (Section 5) on the rows that the queries of the two sides return. */
     private void verify(Check check, String stage, List<String> left, List<String> right) throws SQLException {
-        SRSSupport.verify(check, run(stage + ":L", left), run(stage + ":R", right), label(stage + ":L", String.join(" ;; ", left)), label(stage + ":R", String.join(" ;; ", right)), this.state);
+        SRSProSupport.verify(check, run(stage + ":L", left), run(stage + ":R", right), label(stage + ":L", String.join(" ;; ", left)), label(stage + ":R", String.join(" ;; ", right)), this.state);
     }
 
     private void verifyValues(String stage, List<String> left, List<String> right, int keys, String kinds) throws SQLException {
-        SRSSupport.verifyValues(run(stage + ":L", left), run(stage + ":R", right), keys, kinds, label(stage + ":L", String.join(" ;; ", left)), label(stage + ":R", String.join(" ;; ", right)), this.state);
+        SRSProSupport.verifyValues(run(stage + ":L", left), run(stage + ":R", right), keys, kinds, label(stage + ":L", String.join(" ;; ", left)), label(stage + ":R", String.join(" ;; ", right)), this.state);
     }
 
     private List<List<List<String>>> run(String role, List<String> queries) throws SQLException {
-        return SRSSupport.run(role, queries, this::execute);
+        return SRSProSupport.run(role, queries, this::execute);
     }
 
     // ---------------------------------------------------------------------------------------------- SQL helpers
@@ -1293,7 +1385,7 @@ public class SQLite3SRSOracle implements TestOracle<SQLite3GlobalState> {
         return this.views.computeIfAbsent(table.getName(), name -> {
             StringBuilder sql = new StringBuilder();
             try {
-                SRSSupport.query(this.state, "SELECT sql FROM sqlite_master WHERE name = '" + name.replace("'", "''") + "' UNION ALL SELECT sql FROM sqlite_temp_master WHERE name = '"
+                SRSProSupport.query(this.state, "SELECT sql FROM sqlite_master WHERE name = '" + name.replace("'", "''") + "' UNION ALL SELECT sql FROM sqlite_temp_master WHERE name = '"
                         + name.replace("'", "''") + "'", row -> sql.append(row.getString(1)));
             } catch (SQLException unreadable) {
                 return true;
@@ -1428,7 +1520,7 @@ public class SQLite3SRSOracle implements TestOracle<SQLite3GlobalState> {
 
     /** A column of X and a column of Y as join keys: of one type if there are such pairs, else comparable ones, else (if any) any two. */
     private Column[] keyPair(boolean any) {
-        return SRSSupport.keyPair(this.left.columns, this.right.columns, SQLite3SRSOracle::compatible, any);
+        return SRSProSupport.keyPair(this.left.columns, this.right.columns, SQLite3SRSProOracle::compatible, any);
     }
 
     private long rows(Table table) {
@@ -1464,11 +1556,11 @@ public class SQLite3SRSOracle implements TestOracle<SQLite3GlobalState> {
 
     /** Rewrites a predicate over source columns to the columns alias.f0.. of a query with the given output. */
     private String onOutput(String sql, List<Column> out, String alias) {
-        return SRSSupport.onOutput(sql, out, alias, this::col, "'", false);
+        return SRSProSupport.onOutput(sql, out, alias, this::col, "'", false);
     }
 
     private static String rebind(String sql, String target, String replacement) {
-        return SRSSupport.rebind(sql, target, replacement, "'", false);
+        return SRSProSupport.rebind(sql, target, replacement, "'", false);
     }
 
     private static String setOp(String first, String operator, String second) {
@@ -1517,7 +1609,7 @@ public class SQLite3SRSOracle implements TestOracle<SQLite3GlobalState> {
             pragma(pragma[0], pragma[1]);
         }
         try {
-            rows = SRSSupport.fetch(label(role + (pragma == null ? "" : " pragma=" + pragma[0] + ":" + pragma[1]), query), this.errors, this.state, MAX_ROWS, this.attempt, role);
+            rows = SRSProSupport.fetch(label(role + (pragma == null ? "" : " pragma=" + pragma[0] + ":" + pragma[1]), query), this.errors, this.state, MAX_ROWS, this.attempt, role);
         } finally {
             if (pragma != null) {
                 pragma(pragma[0], pragma[2]);
@@ -1534,7 +1626,7 @@ public class SQLite3SRSOracle implements TestOracle<SQLite3GlobalState> {
     }
 
     private String label(String role, String query) {
-        return "/* SRS rule=" + this.rule + " ids=" + this.ids + " role=" + role + " */ " + query;
+        return "/* SRSPro rule=" + this.rule + " ids=" + this.ids + " role=" + role + " */ " + query;
     }
 
     /** Runs statements that build a scratch object and records them for the reproduction log; returns false, now and for later checks, when SQLite rejects one. */
@@ -1557,7 +1649,7 @@ public class SQLite3SRSOracle implements TestOracle<SQLite3GlobalState> {
             return;
         }
         try {
-            SRSSupport.query(this.state, "SELECT " + table.columns.stream().map(c -> quote(c.name)).collect(Collectors.joining(", ")) + " FROM " + quote(table.name) + " LIMIT 16", row -> {
+            SRSProSupport.query(this.state, "SELECT " + table.columns.stream().map(c -> quote(c.name)).collect(Collectors.joining(", ")) + " FROM " + quote(table.name) + " LIMIT 16", row -> {
                 this.nonEmpty.add(table.name);
                 for (int i = 0; i < table.columns.size(); ++i) {
                     observe(table.columns.get(i), row.getObject(i + 1));
@@ -1590,6 +1682,6 @@ public class SQLite3SRSOracle implements TestOracle<SQLite3GlobalState> {
         } else {
             return;
         }
-        SRSSupport.remember(this.observed, column, literal);
+        SRSProSupport.remember(this.observed, column, literal);
     }
 }

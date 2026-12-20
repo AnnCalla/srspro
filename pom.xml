@@ -134,7 +134,7 @@
                 <configuration>
                     <!-- This helper has a standalone main; the JUnit suite invokes it. -->
                     <excludes>
-                        <exclude>**/PostgresSRSRegressionTest.java</exclude>
+                        <exclude>**/PostgresSRSProRegressionTest.java</exclude>
                     </excludes>
                 </configuration>
             </plugin>

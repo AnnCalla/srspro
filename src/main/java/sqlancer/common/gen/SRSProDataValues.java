@@ -5,8 +5,8 @@ package sqlancer.common.gen;
 
 import sqlancer.Randomly;
 
-public final class SRSDataValues {
-    private SRSDataValues() {
+public final class SRSProDataValues {
+    private SRSProDataValues() {
     }
 
     public static int validateProbability(int probability) {
@@ -17,7 +17,7 @@ public final class SRSDataValues {
     }
 
     public static String choose(Randomly randomly, int probability, String type) {
-        SRSDataValues.validateProbability(probability);
+        SRSProDataValues.validateProbability(probability);
         if (probability == 0 || randomly.getInteger(0, 100) >= probability) {
             return null;
         }

@@ -20,7 +20,7 @@ import sqlancer.MainOptions;
 import sqlancer.Randomly;
 import sqlancer.SQLConnection;
 import sqlancer.StateToReproduce;
-import sqlancer.common.oracle.SRSSupport;
+import sqlancer.common.oracle.SRSProSupport;
 import sqlancer.mysql.MySQLGlobalState;
 import sqlancer.mysql.MySQLOptions;
 import sqlancer.mysql.MySQLProvider;
@@ -38,9 +38,9 @@ public class MySQLRestorationTest {
         return state;
     }
 
-    private static Object invoke(MySQLSRSOracle oracle, String name, Class<?>[] types, Object... args)
+    private static Object invoke(MySQLSRSProOracle oracle, String name, Class<?>[] types, Object... args)
             throws Exception {
-        Method method = MySQLSRSOracle.class.getDeclaredMethod(name, types);
+        Method method = MySQLSRSProOracle.class.getDeclaredMethod(name, types);
         method.setAccessible(true);
         try {
             return method.invoke(oracle, args);
@@ -53,7 +53,7 @@ public class MySQLRestorationTest {
 
     /** Truth values of two candidates per sampled row; empty after a timeout. */
     @SuppressWarnings("unchecked")
-    private static List<byte[]> probe(MySQLSRSOracle oracle, String table) throws Exception {
+    private static List<byte[]> probe(MySQLSRSProOracle oracle, String table) throws Exception {
         return (List<byte[]>)invoke(oracle, "probe", new Class<?>[]{List.class, String.class, String.class},
                 List.of("c0 = 1", "c0 IS NULL"), " FROM " + table, null);
     }
@@ -74,7 +74,7 @@ public class MySQLRestorationTest {
                     });
             Connection connection = (Connection)Proxy.newProxyInstance(getClass().getClassLoader(),
                     new Class<?>[]{Connection.class}, (proxy, method, args) -> statement);
-            MySQLSRSOracle oracle = new MySQLSRSOracle(state(connection));
+            MySQLSRSProOracle oracle = new MySQLSRSProOracle(state(connection));
             if (error instanceof SQLTimeoutException) {
                 assertTrue(probe(oracle, "srs_restore").isEmpty());
             } else {
@@ -98,10 +98,10 @@ public class MySQLRestorationTest {
         MySQLSchema.MySQLTable table = new MySQLSchema.MySQLTable("srs_restore", List.of(column), List.of(),
                 MySQLSchema.MySQLTable.MySQLEngine.INNO_DB);
         column.setTable(table);
-        MySQLSRSOracle oracle = new MySQLSRSOracle(state(connection));
-        SRSSupport.Table input = new SRSSupport.Table(table, "l", "`srs_restore`", c -> "INT");
+        MySQLSRSProOracle oracle = new MySQLSRSProOracle(state(connection));
+        SRSProSupport.Table input = new SRSProSupport.Table(table, "l", "`srs_restore`", c -> "INT");
         assertSame(failure, assertThrows(SQLException.class, () -> invoke(oracle, "prime",
-                new Class<?>[]{SRSSupport.Table.class}, input)));
+                new Class<?>[]{SRSProSupport.Table.class}, input)));
     }
 
     @Test
@@ -111,7 +111,7 @@ public class MySQLRestorationTest {
         try (Connection connection = DriverManager.getConnection(url,
                 System.getenv().getOrDefault("SRS_TEST_MYSQL_USER", "root"), System.getenv("SRS_TEST_MYSQL_PASSWORD"))) {
             MySQLGlobalState state = state(connection);
-            MySQLSRSOracle oracle = new MySQLSRSOracle(state);
+            MySQLSRSProOracle oracle = new MySQLSRSProOracle(state);
             try (Statement statement = connection.createStatement()) {
                 statement.execute("CREATE TEMPORARY TABLE srs_restore(c0 INT)");
                 statement.execute("INSERT INTO srs_restore VALUES (0), (1), (NULL)");
@@ -119,22 +119,22 @@ public class MySQLRestorationTest {
             TreeSet<String> rows = new TreeSet<>();
             for (byte[] row : probe(oracle, "srs_restore")) rows.add(Arrays.toString(row));
             assertEquals(new TreeSet<>(List.of("[0, 0]", "[1, 0]", "[2, 1]")), rows);
-            MySQLSRSResultComparator.ResultMetadata metadata;
+            MySQLSRSProResultComparator.ResultMetadata metadata;
             try (Statement statement = connection.createStatement();
                     ResultSet result = statement.executeQuery("SELECT _utf8mb4'A' COLLATE utf8mb4_0900_ai_ci")) {
-                metadata = MySQLSRSResultComparator.captureMetadata(result.getMetaData());
+                metadata = MySQLSRSProResultComparator.captureMetadata(result.getMetaData());
             }
             assertNotNull(metadata);
             List<List<String>> upper = List.of(List.of("A"));
             List<List<String>> lower = List.of(List.of("a"));
-            assertTrue(MySQLSRSResultComparator.frozenResultsEqualUnderMySQLCollation(upper, lower,
-                    metadata, metadata, MySQLSRSResultComparator.Kind.BAG, state));
-            assertFalse(MySQLSRSResultComparator.frozenResultsEqualUnderMySQLCollation(upper,
-                    List.of(List.of("a"), List.of("a")), metadata, metadata, MySQLSRSResultComparator.Kind.BAG, state));
-            assertTrue(MySQLSRSResultComparator.frozenResultsEqualUnderMySQLCollation(upper,
-                    List.of(List.of("a"), List.of("a")), metadata, metadata, MySQLSRSResultComparator.Kind.SET, state));
-            assertFalse(MySQLSRSResultComparator.frozenResultsEqualUnderMySQLCollation(upper, List.of(List.of("b")),
-                    metadata, metadata, MySQLSRSResultComparator.Kind.BAG, state));
+            assertTrue(MySQLSRSProResultComparator.frozenResultsEqualUnderMySQLCollation(upper, lower,
+                    metadata, metadata, MySQLSRSProResultComparator.Kind.BAG, state));
+            assertFalse(MySQLSRSProResultComparator.frozenResultsEqualUnderMySQLCollation(upper,
+                    List.of(List.of("a"), List.of("a")), metadata, metadata, MySQLSRSProResultComparator.Kind.BAG, state));
+            assertTrue(MySQLSRSProResultComparator.frozenResultsEqualUnderMySQLCollation(upper,
+                    List.of(List.of("a"), List.of("a")), metadata, metadata, MySQLSRSProResultComparator.Kind.SET, state));
+            assertFalse(MySQLSRSProResultComparator.frozenResultsEqualUnderMySQLCollation(upper, List.of(List.of("b")),
+                    metadata, metadata, MySQLSRSProResultComparator.Kind.BAG, state));
             // Every frozen table must have been removed, even after a comparison that returned false.
             try (Statement statement = connection.createStatement()) {
                 statement.execute("CREATE TEMPORARY TABLE srs_frozen_left_1(c0 INT)");

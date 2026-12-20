@@ -14,7 +14,7 @@ import sqlancer.OracleFactory;
 import sqlancer.cockroachdb.CockroachDBProvider;
 import sqlancer.cockroachdb.oracle.CockroachDBCERTOracle;
 import sqlancer.cockroachdb.oracle.CockroachDBNoRECOracle;
-import sqlancer.cockroachdb.oracle.CockroachDBSRSOracle;
+import sqlancer.cockroachdb.oracle.CockroachDBSRSProOracle;
 import sqlancer.cockroachdb.oracle.tlp.CockroachDBTLPAggregateOracle;
 import sqlancer.cockroachdb.oracle.tlp.CockroachDBTLPDistinctOracle;
 import sqlancer.cockroachdb.oracle.tlp.CockroachDBTLPExtendedWhereOracle;
@@ -135,7 +135,7 @@ implements DBMSSpecificOptions<CockroachDBOptions.CockroachDBOracleFactory> {
 
             @Override
             public TestOracle<CockroachDBProvider.CockroachDBGlobalState> create(CockroachDBProvider.CockroachDBGlobalState globalState) throws SQLException {
-                return new CockroachDBSRSOracle(globalState);
+                return new CockroachDBSRSProOracle(globalState);
             }
 
             @Override

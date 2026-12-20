@@ -10,14 +10,14 @@ import java.util.Arrays;
 import java.util.List;
 import sqlancer.DBMSSpecificOptions;
 import sqlancer.OracleFactory;
-import sqlancer.common.gen.SRSDataValues;
+import sqlancer.common.gen.SRSProDataValues;
 import sqlancer.common.oracle.TestOracle;
 import sqlancer.mysql.MySQLGlobalState;
 import sqlancer.mysql.oracle.MySQLCERTOracle;
 import sqlancer.mysql.oracle.MySQLEmptyOracle;
 import sqlancer.mysql.oracle.MySQLFuzzer;
 import sqlancer.mysql.oracle.MySQLPivotedQuerySynthesisOracle;
-import sqlancer.mysql.oracle.MySQLSRSOracle;
+import sqlancer.mysql.oracle.MySQLSRSProOracle;
 import sqlancer.mysql.oracle.MySQLTLPWhereOracle;
 
 @Parameters(separators="=", commandDescription="MySQL (default port: 3306, default host: localhost)")
@@ -27,23 +27,23 @@ implements DBMSSpecificOptions<MySQLOptions.MySQLOracleFactory> {
     public static final int DEFAULT_PORT = 3306;
     @Parameter(names={"--oracle"})
     public List<MySQLOracleFactory> oracles = Arrays.asList(MySQLOracleFactory.TLP_WHERE);
-    @Parameter(names={"--srs-rule"}, description="Force a MySQL SRS rule ID (1-28 or 30); -1 selects randomly")
+    @Parameter(names={"--srs-rule"}, description="Force a MySQL SRSPro rule ID (1-25); -1 selects randomly")
     private int srsRule = -1;
-    @Parameter(names={"--srs-data-pool-probability"}, description="Percentage (0..100) of SRS inserted values drawn from a shared small domain; 0 keeps the original generator")
+    @Parameter(names={"--srs-data-pool-probability"}, description="Percentage (0..100) of SRSPro inserted values drawn from a shared small domain; 0 keeps the original generator")
     private int srsDataPoolProbability = 30;
-    @Parameter(names={"--srs-recursive-predicate-probability"}, description="Percentage (0..100) of SRS rich selection and unconstrained JOIN predicates generated recursively; 0 provides a template baseline")
+    @Parameter(names={"--srs-recursive-predicate-probability"}, description="Percentage (0..100) of SRSPro rich selection and unconstrained JOIN predicates generated recursively; 0 provides a template baseline")
     private int srsRecursivePredicateProbability = 20;
-    @Parameter(names={"--srs-predicate-raw-probability"}, description="Percentage (0..100) of SRS free predicates selected without a sample probe")
+    @Parameter(names={"--srs-predicate-raw-probability"}, description="Percentage (0..100) of SRSPro free predicates selected without a sample probe")
     private int srsPredicateRawProbability = 20;
-    @Parameter(names={"--srs-observed-literal-probability"}, description="Percentage (0..100) of SRS ordinary predicate literals drawn from values observed by earlier probes")
+    @Parameter(names={"--srs-observed-literal-probability"}, description="Percentage (0..100) of SRSPro ordinary predicate literals drawn from values observed by earlier probes")
     private int srsObservedLiteralProbability = 60;
-    @Parameter(names={"--srs-predicate-probe-timeout-seconds"}, description="Positive JDBC timeout in seconds for an SRS predicate sample probe")
+    @Parameter(names={"--srs-predicate-probe-timeout-seconds"}, description="Positive JDBC timeout in seconds for an SRSPro predicate sample probe")
     private int srsPredicateProbeTimeoutSeconds = 1;
-    @Parameter(names={"--srs-statistics"}, description="Print cumulative MySQL SRS rule/branch statistics every 60 seconds and at shutdown", arity=1)
+    @Parameter(names={"--srs-statistics"}, description="Print cumulative MySQL SRSPro rule/branch statistics every 60 seconds and at shutdown", arity=1)
     private boolean srsStatistics;
 
     public int getSRSDataPoolProbability() {
-        return SRSDataValues.validateProbability(this.srsDataPoolProbability);
+        return SRSProDataValues.validateProbability(this.srsDataPoolProbability);
     }
 
     public int getSRSRecursivePredicateProbability() {
@@ -74,7 +74,7 @@ implements DBMSSpecificOptions<MySQLOptions.MySQLOracleFactory> {
         return this.srsPredicateProbeTimeoutSeconds;
     }
 
-    public boolean getSRSStatistics() {
+    public boolean getSRSProStatistics() {
         return this.srsStatistics;
     }
 
@@ -135,7 +135,7 @@ implements DBMSSpecificOptions<MySQLOptions.MySQLOracleFactory> {
 
             @Override
             public TestOracle<MySQLGlobalState> create(MySQLGlobalState globalState) throws SQLException {
-                return new MySQLSRSOracle(globalState);
+                return new MySQLSRSProOracle(globalState);
             }
 
             @Override

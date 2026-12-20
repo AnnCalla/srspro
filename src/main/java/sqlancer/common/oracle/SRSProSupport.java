@@ -30,8 +30,8 @@ import sqlancer.common.schema.AbstractTable;
 import sqlancer.common.schema.AbstractTableColumn;
 
 /** Dialect-independent plumbing of the SRSPro oracles: inputs, identifier rebinding, probe scoring, relation checks. */
-public final class SRSSupport {
-    private SRSSupport() {
+public final class SRSProSupport {
+    private SRSProSupport() {
     }
 
     /** The four relation forms of a synthesized family, in the order of the rule inventory. */
@@ -39,7 +39,7 @@ public final class SRSSupport {
         EQUAL, UNION, INTERSECT, DISJOINT
     }
 
-    /** How the returned rows of the two sides are compared (results checking, Section 5). */
+    /** How the returned rows of the two sides are compared (results checking, Section III-D). */
     public enum Check {
         BAG, SET, SEQUENCE, INTERSECTION, DISJOINT
     }
@@ -73,7 +73,7 @@ public final class SRSSupport {
         public final String name;
         public final String type;
         public final AbstractTableColumn<?, ?> raw;
-        /** The value prints differently after a UNION or a derived table (e.g. ZEROFILL), so Lemma 1(a) fails. */
+        /** The value prints differently after a UNION or a derived table (e.g. ZEROFILL), so condition (a) of Proposition 2 fails. */
         public boolean lossy;
 
         Column(Table table, AbstractTableColumn<?, ?> raw, String type) {
@@ -94,15 +94,15 @@ public final class SRSSupport {
     }
 
     /** Runs one check under the statistics, which record it as completed, skipped (with the reason) or failed. */
-    public static void counted(SRSStatistics statistics, Consumer<SRSStatistics.Attempt> current, Rule check) throws SQLException {
-        SRSStatistics.Attempt attempt = statistics == null ? null : statistics.start();
+    public static void counted(SRSProStatistics statistics, Consumer<SRSProStatistics.Attempt> current, Rule check) throws SQLException {
+        SRSProStatistics.Attempt attempt = statistics == null ? null : statistics.start();
         current.accept(attempt);
-        SRSStatistics.Outcome outcome = SRSStatistics.Outcome.FAILED;
+        SRSProStatistics.Outcome outcome = SRSProStatistics.Outcome.FAILED;
         try {
             check.run();
-            outcome = SRSStatistics.Outcome.COMPLETED;
+            outcome = SRSProStatistics.Outcome.COMPLETED;
         } catch (IgnoreMeException skipped) {
-            outcome = SRSStatistics.Outcome.SKIPPED;
+            outcome = SRSProStatistics.Outcome.SKIPPED;
             if (attempt != null) {
                 attempt.skipped(skipped.getMessage());
             }
@@ -194,9 +194,9 @@ public final class SRSSupport {
     }
 
     /** The forced rule if it is supported, else a random supported one; the statistics note which. */
-    public static int rule(int forced, int[] supported, SRSStatistics.Attempt attempt) {
+    public static int rule(int forced, int[] supported, SRSProStatistics.Attempt attempt) {
         if (forced != -1 && Arrays.stream(supported).noneMatch(rule -> rule == forced)) {
-            throw new IllegalArgumentException("Unsupported SRS rule ID: " + forced);
+            throw new IllegalArgumentException("Unsupported SRSPro rule ID: " + forced);
         }
         int rule = forced != -1 ? forced : supported[pick(supported.length)];
         if (attempt != null) {
@@ -265,7 +265,7 @@ public final class SRSSupport {
     }
 
     /** Runs a query and returns its canonical rows; an expected error skips the check, and the statistics get the row count and the time. */
-    public static List<List<String>> fetch(String sql, ExpectedErrors errors, SQLGlobalState<?, ?> state, int maxRows, SRSStatistics.Attempt attempt, String role) throws SQLException {
+    public static List<List<String>> fetch(String sql, ExpectedErrors errors, SQLGlobalState<?, ?> state, int maxRows, SRSProStatistics.Attempt attempt, String role) throws SQLException {
         long started = System.nanoTime();
         List<List<String>> rows;
         try {

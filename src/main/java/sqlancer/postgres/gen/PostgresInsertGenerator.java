@@ -6,7 +6,7 @@ package sqlancer.postgres.gen;
 import java.util.List;
 import java.util.stream.Collectors;
 import sqlancer.Randomly;
-import sqlancer.common.gen.SRSDataValues;
+import sqlancer.common.gen.SRSProDataValues;
 import sqlancer.common.query.ExpectedErrors;
 import sqlancer.common.query.SQLQueryAdapter;
 import sqlancer.postgres.PostgresGlobalState;
@@ -112,7 +112,7 @@ public final class PostgresInsertGenerator {
             if (i != 0) {
                 sb.append(", ");
             }
-            if ((pooled = SRSDataValues.choose(globalState.getRandomly(), poolProbability, ((PostgresSchema.PostgresDataType)((Object)columns.get(i).getType())).name())) != null) {
+            if ((pooled = SRSProDataValues.choose(globalState.getRandomly(), poolProbability, ((PostgresSchema.PostgresDataType)((Object)columns.get(i).getType())).name())) != null) {
                 sb.append(pooled);
                 continue;
             }

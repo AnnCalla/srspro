@@ -16,7 +16,7 @@ import sqlancer.common.oracle.TestOracle;
 import sqlancer.duckdb.DuckDBProvider;
 import sqlancer.duckdb.oracle.DuckDBEmptyOracle;
 import sqlancer.duckdb.oracle.DuckDBNoRECOracle;
-import sqlancer.duckdb.oracle.DuckDBSRSOracle;
+import sqlancer.duckdb.oracle.DuckDBSRSProOracle;
 import sqlancer.duckdb.oracle.tlp.DuckDBQueryPartitioningAggregateTester;
 import sqlancer.duckdb.oracle.tlp.DuckDBQueryPartitioningDistinctTester;
 import sqlancer.duckdb.oracle.tlp.DuckDBQueryPartitioningGroupByTester;
@@ -72,7 +72,7 @@ implements DBMSSpecificOptions<DuckDBOptions.DuckDBOracleFactory> {
     public int maxNumUpdates = 5;
     @Parameter(names={"--oracle"})
     public List<DuckDBOracleFactory> oracles = Arrays.asList(DuckDBOracleFactory.QUERY_PARTITIONING);
-    @Parameter(names={"--srs-rule"}, description="Force a DuckDB SRS rule ID (1-27, 29 or 30); -1 selects randomly")
+    @Parameter(names={"--srs-rule"}, description="Force a DuckDB SRSPro rule ID (1-25); -1 selects randomly")
     private int srsRule = -1;
     @Parameter(names={"--srs-recursive-predicate-probability"})
     private int srsRecursivePredicateProbability = 20;
@@ -82,7 +82,7 @@ implements DBMSSpecificOptions<DuckDBOptions.DuckDBOracleFactory> {
     private int srsObservedLiteralProbability = 60;
     @Parameter(names={"--srs-predicate-probe-timeout-seconds"})
     private int srsPredicateProbeTimeoutSeconds = 1;
-    @Parameter(names={"--srs-statistics"}, description="Print cumulative SRS coverage statistics", arity=1)
+    @Parameter(names={"--srs-statistics"}, description="Print cumulative SRSPro coverage statistics", arity=1)
     private boolean srsStatistics;
     @Parameter(names={"--srs-signed-zero-order-check"}, description="Run the sign-sensitive ORDER BY check; it reports the known duckdb issue 25417 on DuckDB 1.5.x", arity=1)
     private boolean srsSignedZeroOrderCheck;
@@ -106,7 +106,7 @@ implements DBMSSpecificOptions<DuckDBOptions.DuckDBOracleFactory> {
         return this.srsPredicateProbeTimeoutSeconds;
     }
 
-    public boolean getSRSStatistics() {
+    public boolean getSRSProStatistics() {
         return this.srsStatistics;
     }
 
@@ -144,7 +144,7 @@ implements DBMSSpecificOptions<DuckDBOptions.DuckDBOracleFactory> {
 
             @Override
             public TestOracle<DuckDBProvider.DuckDBGlobalState> create(DuckDBProvider.DuckDBGlobalState globalState) throws SQLException {
-                return new DuckDBSRSOracle(globalState);
+                return new DuckDBSRSProOracle(globalState);
             }
         }
         ,

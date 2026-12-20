@@ -16,7 +16,7 @@ import java.sql.Statement;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
-import sqlancer.common.oracle.SRSSupport;
+import sqlancer.common.oracle.SRSProSupport;
 import sqlancer.common.query.ExpectedErrors;
 import sqlancer.common.query.SQLQueryAdapter;
 import sqlancer.postgres.PostgresGlobalState;
@@ -24,10 +24,10 @@ import sqlancer.postgres.PostgresOptions;
 import sqlancer.postgres.PostgresProvider;
 import sqlancer.postgres.PostgresSchema;
 import sqlancer.postgres.gen.PostgresAlterTableGenerator;
-import sqlancer.postgres.oracle.PostgresSRSOracle;
+import sqlancer.postgres.oracle.PostgresSRSProOracle;
 
 /** Standalone regressions, including real JDBC tests when SRS_TEST_JDBC_URL is supplied. */
-public final class PostgresSRSRegressionTest {
+public final class PostgresSRSProRegressionTest {
     private static int passed;
 
     private interface CheckedAction {
@@ -122,14 +122,14 @@ public final class PostgresSRSRegressionTest {
     private static void unitTests() throws Exception {
         check("numeric special values do not call getObject; finite precision is exact", () -> {
             ResultSetMetaData metadata = (ResultSetMetaData)Proxy.newProxyInstance(
-                    PostgresSRSRegressionTest.class.getClassLoader(), new Class<?>[]{ResultSetMetaData.class},
+                    PostgresSRSProRegressionTest.class.getClassLoader(), new Class<?>[]{ResultSetMetaData.class},
                     (proxy, method, args) -> {
                         if (method.getName().equals("getColumnTypeName")) return "numeric";
                         throw new UnsupportedOperationException(method.getName());
                     });
             for (String value : new String[]{"Infinity", "-Infinity", "NaN", "12345678901234567890.00000100"}) {
                 ResultSet result = (ResultSet)Proxy.newProxyInstance(
-                        PostgresSRSRegressionTest.class.getClassLoader(), new Class<?>[]{ResultSet.class},
+                        PostgresSRSProRegressionTest.class.getClassLoader(), new Class<?>[]{ResultSet.class},
                         (proxy, method, args) -> {
                             if (method.getName().equals("getMetaData")) return metadata;
                             if (method.getName().equals("getString")) return value;
@@ -158,7 +158,7 @@ public final class PostgresSRSRegressionTest {
         });
         check("zero or one table skips before sampling", () -> {
             for (List<PostgresSchema.PostgresTable> tables : List.of(List.<PostgresSchema.PostgresTable>of(), List.of(table()))) {
-                PostgresSRSOracle oracle = new PostgresSRSOracle(new TestState(null, new PostgresSchema(tables, "regression")));
+                PostgresSRSProOracle oracle = new PostgresSRSProOracle(new TestState(null, new PostgresSchema(tables, "regression")));
                 expect(IgnoreMeException.class, oracle::check);
             }
         });
@@ -168,7 +168,7 @@ public final class PostgresSRSRegressionTest {
                     new SQLException("missing chunk number 0", "XX001"), new SQLException()}) {
                 boolean[] closed = {false};
                 Statement statement = (Statement)Proxy.newProxyInstance(
-                        PostgresSRSRegressionTest.class.getClassLoader(), new Class<?>[]{Statement.class},
+                        PostgresSRSProRegressionTest.class.getClassLoader(), new Class<?>[]{Statement.class},
                         (proxy, method, args) -> {
                             if (method.getName().equals("setQueryTimeout")) return null;
                             if (method.getName().equals("executeQuery")) throw error;
@@ -176,9 +176,9 @@ public final class PostgresSRSRegressionTest {
                             throw new UnsupportedOperationException(method.getName());
                         });
                 Connection connection = (Connection)Proxy.newProxyInstance(
-                        PostgresSRSRegressionTest.class.getClassLoader(), new Class<?>[]{Connection.class},
+                        PostgresSRSProRegressionTest.class.getClassLoader(), new Class<?>[]{Connection.class},
                         (proxy, method, args) -> statement);
-                PostgresSRSOracle oracle = new PostgresSRSOracle(new TestState(new SQLConnection(connection), null));
+                PostgresSRSProOracle oracle = new PostgresSRSProOracle(new TestState(new SQLConnection(connection), null));
                 CheckedAction probe = () -> probe(oracle, " FROM t0");
                 if (error instanceof SQLTimeoutException || "57014".equals(error.getSQLState())) {
                     require(probe(oracle, " FROM t0").isEmpty(), "timeout returned a sample");
@@ -226,12 +226,12 @@ public final class PostgresSRSRegressionTest {
     }
 
     /** Truth values of one candidate per sampled row; empty after a timeout. */
-    private static List<?> probe(PostgresSRSOracle oracle, String from) throws Exception {
+    private static List<?> probe(PostgresSRSProOracle oracle, String from) throws Exception {
         return (List<?>)invoke(oracle, "probe", new Class<?>[]{List.class, String.class, String.class}, List.of("TRUE"), from, null);
     }
 
     @SuppressWarnings("unchecked")
-    private static List<List<String>> execute(PostgresSRSOracle oracle, String query) throws Exception {
+    private static List<List<String>> execute(PostgresSRSProOracle oracle, String query) throws Exception {
         return (List<List<String>>)invoke(oracle, "execute", new Class<?>[]{String.class, String.class}, "REGRESSION", query);
     }
 
@@ -242,17 +242,17 @@ public final class PostgresSRSRegressionTest {
                 System.getenv().getOrDefault("SRS_TEST_PG_USER", "postgres"), System.getenv("SRS_TEST_PG_PASSWORD"))) {
             SQLConnection sql = new SQLConnection(connection);
             TestState state = new TestState(sql, null);
-            PostgresSRSOracle oracle = new PostgresSRSOracle(state);
+            PostgresSRSProOracle oracle = new PostgresSRSProOracle(state);
             check("real JDBC numeric infinities, NaN and exact precision", () -> {
                 List<List<String>> rows = execute(oracle, "SELECT 'Infinity'::numeric, '-Infinity'::numeric, 'NaN'::numeric, 12345678901234567890.00000100::numeric");
                 require(rows.equals(List.of(List.of("N:Infinity", "N:-Infinity", "N:NaN", "N:12345678901234567890.000001"))), rows.toString());
             });
-            check("PostgreSQL SRS merges numeric zero signs, preserving text and row multiplicity", () -> {
+            check("PostgreSQL SRSPro merges numeric zero signs, preserving text and row multiplicity", () -> {
                 require(execute(oracle, "SELECT '-0'::real, '-0'::text").equals(List.of(List.of("N:-0", "S:-0"))), "changed a value");
                 List<List<String>> zeros = execute(oracle, "SELECT x FROM (VALUES ('-0'::real), ('0'::real)) v(x)");
-                SRSSupport.verify(SRSSupport.Check.BAG, List.of(zeros), List.of(execute(oracle, "SELECT '0'::real FROM generate_series(1, 2)")), "zeros", "positive zeros", state);
-                expect(AssertionError.class, () -> SRSSupport.verify(SRSSupport.Check.BAG, List.of(zeros), List.of(execute(oracle, "SELECT '0'::real")), "zeros", "one zero", state));
-                SRSSupport.verify(SRSSupport.Check.DISJOINT, List.of(zeros.subList(0, 1)), List.of(zeros.subList(1, 2)), "negative zero", "positive zero", state);
+                SRSProSupport.verify(SRSProSupport.Check.BAG, List.of(zeros), List.of(execute(oracle, "SELECT '0'::real FROM generate_series(1, 2)")), "zeros", "positive zeros", state);
+                expect(AssertionError.class, () -> SRSProSupport.verify(SRSProSupport.Check.BAG, List.of(zeros), List.of(execute(oracle, "SELECT '0'::real")), "zeros", "one zero", state));
+                SRSProSupport.verify(SRSProSupport.Check.DISJOINT, List.of(zeros.subList(0, 1)), List.of(zeros.subList(1, 2)), "negative zero", "positive zero", state);
                 require(!ComparatorHelper.resultBagsAreExactlyEqual(execute(oracle, "SELECT 0::numeric"),
                         execute(oracle, "SELECT 0.000000000001::numeric")), "added a numeric tolerance");
                 List<List<String>> raw = ComparatorHelper.getResultSetAllColumnAsStringExact("SELECT '-0'::real",
@@ -280,9 +280,9 @@ public final class PostgresSRSRegressionTest {
             check("observation retains typed numeric special literals for later generation", () -> {
                 PostgresSchema schema = PostgresSchema.fromConnection(sql, "regression");
                 PostgresSchema.PostgresTable numeric = schema.getDatabaseTables().stream().filter(t -> t.getName().equals("srs_numeric")).findFirst().get();
-                SRSSupport.Table wrapped = new SRSSupport.Table(numeric, "l", "srs_numeric", column -> String.valueOf(column.getType()));
-                invoke(oracle, "prime", new Class<?>[]{SRSSupport.Table.class}, wrapped);
-                java.lang.reflect.Field field = sqlancer.SRSCore.class.getDeclaredField("observed");
+                SRSProSupport.Table wrapped = new SRSProSupport.Table(numeric, "l", "srs_numeric", column -> String.valueOf(column.getType()));
+                invoke(oracle, "prime", new Class<?>[]{SRSProSupport.Table.class}, wrapped);
+                java.lang.reflect.Field field = sqlancer.SRSProCore.class.getDeclaredField("observed");
                 field.setAccessible(true);
                 Map<String, List<String>> observed = (Map<String, List<String>>)field.get(oracle);
                 for (String[] column : new String[][]{{"c0", "NUMERIC"}, {"c1", "REAL"}, {"c2", "DOUBLE PRECISION"}}) {

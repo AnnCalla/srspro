@@ -1,17 +1,17 @@
-package sqlancer.mysql.oracle;
+package sqlancer.tidb.oracle;
 
-import java.sql.Statement;
-import java.util.Collections;
-import static sqlancer.common.oracle.SRSSupport.concat;
-import static sqlancer.common.oracle.SRSSupport.chance;
-import static sqlancer.common.oracle.SRSSupport.list;
-import static sqlancer.common.oracle.SRSSupport.not;
-import static sqlancer.common.oracle.SRSSupport.pick;
+import sqlancer.common.oracle.SRSProSupport.Form;
+import static sqlancer.common.oracle.SRSProSupport.concat;
+import static sqlancer.common.oracle.SRSProSupport.chance;
+import static sqlancer.common.oracle.SRSProSupport.list;
+import static sqlancer.common.oracle.SRSProSupport.not;
+import static sqlancer.common.oracle.SRSProSupport.pick;
 
 import java.math.BigDecimal;
 import java.sql.SQLException;
 import java.sql.SQLTimeoutException;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -19,78 +19,71 @@ import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
-import java.util.stream.Stream;
 
-import sqlancer.ComparatorHelper;
 import sqlancer.IgnoreMeException;
 import sqlancer.Randomly;
-import sqlancer.SRSCore;
-import sqlancer.common.oracle.SRSSupport;
-import sqlancer.common.oracle.SRSSupport.Check;
-import sqlancer.common.oracle.SRSSupport.Column;
-import sqlancer.common.oracle.SRSSupport.Form;
-import sqlancer.common.oracle.SRSSupport.Table;
-import sqlancer.mysql.MySQLBugs;
-import sqlancer.mysql.MySQLErrors;
-import sqlancer.mysql.MySQLGlobalState;
-import sqlancer.mysql.MySQLOptions;
-import sqlancer.mysql.MySQLSchema.MySQLColumn;
-import sqlancer.mysql.MySQLSchema.MySQLTable;
-import sqlancer.mysql.MySQLVisitor;
-import sqlancer.mysql.ast.MySQLConstant;
-import sqlancer.mysql.gen.MySQLExpressionGenerator;
+import sqlancer.SRSProCore;
+import sqlancer.common.oracle.SRSProSupport.Check;
+import sqlancer.common.oracle.SRSProSupport.Column;
+import sqlancer.common.oracle.SRSProSupport.Table;
+import sqlancer.common.oracle.SRSProSupport;
+import sqlancer.tidb.TiDBErrors;
+import sqlancer.tidb.TiDBExpressionGenerator;
+import sqlancer.tidb.TiDBOptions;
+import sqlancer.tidb.TiDBProvider.TiDBGlobalState;
+import sqlancer.tidb.TiDBSchema.TiDBColumn;
+import sqlancer.tidb.TiDBSchema.TiDBCompositeDataType;
+import sqlancer.tidb.TiDBSchema.TiDBTable;
+import sqlancer.tidb.ast.TiDBConstant;
+import sqlancer.tidb.visitor.TiDBVisitor;
 
 /**
- * SRSPro oracle for MySQL (8.0.31 or later) on the shared core {@link SRSCore}. By default it draws the rules that found bugs in
- * MySQL: 1 (P1-P26), 4 (P30-P32), 6 (P35-P38, P42), 8 (J1-J4), 10 (J7-J9), 12 (J13), 13 (J14) and 14 (J15) from the
- * core, and 19 (U8-U10) and 21 (A5, A6) below. The dialect: STRAIGHT_JOIN and optimizer hints, &lt;=&gt;, collation
- * keys (HEX(WEIGHT_STRING)) for merged results, FLOAT reported as DOUBLE, ZEROFILL columns marked lossy, and the
- * switches of MySQLBugs that skip known bugs.
+ * SRSPro oracle for TiDB on the shared core {@link SRSProCore}. By default it draws the rules that found bugs in TiDB: 1 (P1-P26),
+ * 2 (P27, P28), 5 (P33, P34), 6 (P35-P38, P42), 8 (J1-J4), 13 (J14), 14 (J15) and 15 (J16) from the core, and 23
+ * (O1-O3, O6) and 25 (M1) below. The dialect: STRAIGHT_JOIN and optimizer hints, &lt;=&gt;, collation keys for merged
+ * results, no INTERSECT ALL or EXCEPT ALL (so an intersection is not reconstructed), and no EXISTS inside ON.
  * The other inventory rules it supports are registered as spares, which run only when forced with --srs-rule.
  */
-public class MySQLSRSOracle extends SRSCore<MySQLGlobalState> {
-    private static final String[] HINTS = { "NO_MERGE(s)", "MERGE(s)", "BNL(l, r)", "NO_BNL(l, r)", "NO_ICP(l)", "MRR(l)", "NO_RANGE_OPTIMIZATION(l)", "JOIN_ORDER(r, l)",
-            "JOIN_FIXED_ORDER()", "SEMIJOIN(MATERIALIZATION)", "SEMIJOIN(FIRSTMATCH)", "SEMIJOIN(LOOSESCAN)", "SEMIJOIN(DUPSWEEDOUT)", "NO_SEMIJOIN()", "INDEX_MERGE(l)", "NO_INDEX_MERGE(l)",
-            "SKIP_SCAN(l)", "NO_SKIP_SCAN(l)", "NO_DERIVED_CONDITION_PUSHDOWN(s)", "SET_VAR(optimizer_switch='derived_merge=off')", "SET_VAR(optimizer_switch='materialization=off')",
-            "SET_VAR(optimizer_switch='semijoin=off')", "SET_VAR(optimizer_switch='subquery_to_derived=on')", "SET_VAR(optimizer_switch='block_nested_loop=off')",
-            "SET_VAR(optimizer_switch='batched_key_access=on,mrr_cost_based=off')", "SET_VAR(optimizer_switch='condition_fanout_filter=off')",
-            "SET_VAR(optimizer_switch='prefer_ordering_index=off')", "SET_VAR(optimizer_switch='hash_set_operations=off')", "SET_VAR(big_tables=1)" };
+public class TiDBSRSProOracle extends SRSProCore<TiDBGlobalState> {
+    private static final String[] HINTS = { "HASH_AGG()", "STREAM_AGG()", "AGG_TO_COP()", "MERGE_JOIN(l, r)", "HASH_JOIN(l, r)", "INL_JOIN(l, r)", "LEADING(r, l)",
+            "USE_INDEX_MERGE(l)", "IGNORE_INDEX(l)", "SET_VAR(tidb_opt_agg_push_down=1)", "SET_VAR(tidb_opt_distinct_agg_push_down=1)", "SET_VAR(tidb_enable_outer_join_reorder=0)",
+            "SET_VAR(tidb_opt_insubq_to_join_and_agg=0)", "SET_VAR(tidb_enable_index_merge=0)", "SET_VAR(tidb_opt_derive_topn=1)", "SET_VAR(tidb_enable_null_aware_anti_join=0)",
+            "SET_VAR(tidb_enable_parallel_apply=1)", "SET_VAR(tidb_opt_prefer_range_scan=1)", "SET_VAR(tidb_enable_chunk_rpc=0)" };
 
-    private final MySQLOptions options;
+    private final TiDBOptions options;
     private final Map<String, Set<String>> zerofill = new HashMap<>();
-    private final Map<String, MySQLSRSResultComparator.ResultMetadata> metadata = new HashMap<>();
 
-    public MySQLSRSOracle(MySQLGlobalState state) {
-        super(state, state.getDbmsSpecificOptions().getSRSStatistics(), "MySQL");
+    public TiDBSRSProOracle(TiDBGlobalState state) {
+        super(state, state.getDbmsSpecificOptions().getSRSProStatistics(), "TiDB");
         this.options = state.getDbmsSpecificOptions();
-        MySQLErrors.addExpressionErrors(this.errors);
-        this.errors.addAll(Arrays.asList("Out of sort memory", "Truncated incorrect", "Data truncation", "Incorrect DECIMAL value", "Query execution was interrupted", "Invalid JSON text", "Cannot convert string",
-                "Statement requires a transform of a subquery"));
+        this.errors.addAll(TiDBErrors.getExpressionErrors().stream().filter(error -> !error.contains("Unknown column") && !error.contains("Can't find column") && !error.contains("1054"))
+                .collect(Collectors.toList()));
+        this.errors.addAll(Arrays.asList("Data Too Long", "Truncated incorrect", "Out Of Memory Quota", "Query execution was interrupted", "Can't find a proper physical plan"));
         rule(1, this::filterForms);
-        rule(4, this::filterPartition);
+        rule(2, this::filterIntersection);
+        rule(5, this::filterAcrossSetOperations);
         rule(6, this::filterAcrossJoins);
         rule(8, this::joinCommutation);
-        rule(10, this::semiJoinForms);
-        rule(12, this::outerJoinIntersection);
         rule(13, this::semiAntiDisjointness);
         rule(14, this::semiAntiPartition);
-        rule(19, this::setOperationPartition);
-        rule(21, this::aggregateAcrossJoin);
-        spare(2, this::filterIntersection);
+        rule(15, this::outerJoinDecomposition);
+        rule(23, this::limitForms);
+        rule(25, this::projectionCascade);
         spare(3, this::filterDisjointness);
-        spare(5, this::filterAcrossSetOperations);
+        spare(4, this::filterPartition);
         spare(7, this::filterAcrossGrouping);
         spare(9, this::joinForms);
+        spare(10, this::semiJoinForms);
         spare(11, this::outerJoinSimplification);
-        spare(15, this::outerJoinDecomposition);
+        spare(12, this::outerJoinIntersection);
         spare(16, this::joinReassociation);
         spare(17, this::setOperationForms);
         spare(18, this::setOperationAsJoin);
+        spare(19, this::setOperationPartition);
         spare(20, this::aggregateForms);
+        spare(21, this::aggregateAcrossJoin);
         spare(22, this::distinctAcrossJoinAndUnion);
-        spare(23, this::limitForms);
         spare(24, this::prefixRelations);
-        spare(25, this::projectionCascade);
     }
 
     @Override
@@ -105,11 +98,11 @@ public class MySQLSRSOracle extends SRSCore<MySQLGlobalState> {
 
     @Override
     protected void drawInputs() throws SQLException {
-        List<MySQLTable> tables = this.state.getSchema().getDatabaseTables();
+        List<TiDBTable> tables = this.state.getSchema().getDatabaseTables();
         if (tables.size() < 2) {
             throw new IgnoreMeException("FEWER_THAN_TWO_TABLES");
         }
-        List<MySQLTable> picked = Randomly.nonEmptySubset(tables, 2);
+        List<TiDBTable> picked = Randomly.nonEmptySubset(tables, 2);
         this.left = input(picked.get(0), "l");
         this.right = input(picked.get(1), "r");
         this.extra = input(Randomly.fromList(tables), "z");
@@ -121,11 +114,6 @@ public class MySQLSRSOracle extends SRSCore<MySQLGlobalState> {
     }
 
     @Override
-    protected void newCheck() {
-        this.metadata.clear();
-    }
-
-    @Override
     protected List<String> innerJoins() {
         return list("INNER JOIN", "INNER JOIN", "JOIN", "CROSS JOIN", "STRAIGHT_JOIN");
     }
@@ -133,6 +121,16 @@ public class MySQLSRSOracle extends SRSCore<MySQLGlobalState> {
     @Override
     protected boolean straightJoin() {
         return true;
+    }
+
+    @Override
+    protected boolean bagSetOperations() {
+        return false;
+    }
+
+    @Override
+    protected boolean contextInOn(String context) {
+        return !context.startsWith("EXISTS");
     }
 
     @Override
@@ -150,12 +148,6 @@ public class MySQLSRSOracle extends SRSCore<MySQLGlobalState> {
         return true;
     }
 
-    /** The grouping keys of rule 1 are written as columns, without the FLOAT conversion of value(). */
-    @Override
-    protected String rawCols(List<Column> columns) {
-        return IntStream.range(0, columns.size()).mapToObj(i -> col(columns.get(i)) + " AS f" + i).collect(Collectors.joining(", "));
-    }
-
     @Override
     protected Column keyOut(Column k) {
         return null;
@@ -165,46 +157,6 @@ public class MySQLSRSOracle extends SRSCore<MySQLGlobalState> {
     @Override
     protected String tiebreak(int width) {
         return ", " + IntStream.range(0, width).mapToObj(i -> "CAST(o.f" + i + " AS BINARY)").collect(Collectors.joining(", "));
-    }
-
-    /** While MySQL bug 117945 is open, INTERSECT and EXCEPT are kept away from columns with a signed zero. */
-    @Override
-    protected boolean chain(String family, List<Column> synthesized) {
-        return !MySQLBugs.bug117945 || SRSSupport.signless(synthesized) || !family.matches("(?s).*\\b(INTERSECT|EXCEPT)\\b.*");
-    }
-
-    @Override
-    protected boolean semiJoinStep(String family) {
-        return !MySQLBugs.weedoutOverBagSetOperation || !family.matches("(?s).*\\b(INTERSECT|EXCEPT) ALL\\b.*");
-    }
-
-    @Override
-    protected boolean countDistinctStep() {
-        return !MySQLBugs.countDistinctOfNullSubquery;
-    }
-
-    @Override
-    protected boolean reconstructIntersection(List<Column> rows) {
-        return !MySQLBugs.bug117945 || SRSSupport.signless(rows);
-    }
-
-    /**
-     * Two merged results that differ are compared again under the collation of their columns, and a set operation
-     * that returns a zero of either sign is skipped while MySQL bug 117945 is open.
-     */
-    @Override
-    protected void mismatch(Check check, List<String> left, List<String> right, List<List<List<String>>> l, List<List<List<String>>> r, AssertionError mismatch) throws SQLException {
-        String a = left.get(0);
-        String b = right.get(0);
-        if (check == Check.BAG && left.size() == 1 && right.size() == 1 && MySQLSRSResultComparator.isRepresentativeCandidate(a, b) && MySQLSRSResultComparator
-                .frozenResultsEqualUnderMySQLCollation(l.get(0), r.get(0), this.metadata.get(a), this.metadata.get(b), MySQLSRSResultComparator.Kind.BAG, this.state)) {
-            return;
-        }
-        boolean zero = Stream.concat(l.stream(), r.stream()).flatMap(List::stream).flatMap(List::stream).anyMatch("N:0"::equals);
-        if (MySQLBugs.bug117945 && zero && (shown(left) + shown(right)).matches("(?s).*\\b(INTERSECT|EXCEPT)\\b.*")) {
-            throw new IgnoreMeException("KNOWN_SIGNED_ZERO_SET_OPERATION");
-        }
-        throw mismatch;
     }
 
     /** One atomic predicate over the scope; safe atoms compare by collation only, so they never separate ≡-equal values. */
@@ -229,8 +181,8 @@ public class MySQLSRSOracle extends SRSCore<MySQLGlobalState> {
         case 3:
             String low = literal(a, false);
             String high = literal(a, false);
-            String[] bounds = isNumeric(a) ? orderNumericBetweenBounds(low, high, pick(10) < 3) : new String[] { low, high };
-            return c + (Randomly.getBoolean() ? " BETWEEN " : " NOT BETWEEN ") + bounds[0] + " AND " + bounds[1];
+            boolean swap = isNumeric(a) && new BigDecimal(low).compareTo(new BigDecimal(high)) > 0 == pick(10) >= 3;
+            return c + (Randomly.getBoolean() ? " BETWEEN " : " NOT BETWEEN ") + (swap ? high : low) + " AND " + (swap ? low : high);
         case 4:
             if (!isText(a)) {
                 return c + " IS " + Randomly.fromOptions("TRUE", "FALSE");
@@ -264,17 +216,17 @@ public class MySQLSRSOracle extends SRSCore<MySQLGlobalState> {
         return c + " " + op + " " + v;
     }
 
-    /** A predicate over the scope: an expression of MySQL's own generator, or a tree of one to four atoms. */
+    /** A predicate over the scope: an expression of TiDB's own generator, or a tree of one to four atoms. */
     @Override
     protected String predicate(List<Column> scope) {
         if (chance(this.options.getSRSRecursivePredicateProbability()) && scope.stream().noneMatch(c -> c.table == this.extra)) {
-            List<MySQLColumn> columns = scope.stream().map(c -> (MySQLColumn) c.raw).collect(Collectors.toList());
+            List<TiDBColumn> columns = scope.stream().map(c -> (TiDBColumn) c.raw).collect(Collectors.toList());
             try {
-                String sql = MySQLVisitor.asString(new MySQLExpressionGenerator(this.state).setColumns(columns).generateExpression());
+                String sql = TiDBVisitor.asString(new TiDBExpressionGenerator(this.state).setColumns(columns).generateExpression());
                 for (Column column : scope) {
                     sql = rebind(sql, column.raw.getFullQualifiedName(), col(column));
                 }
-                if (!sql.isEmpty() && SRSSupport.isRepeatable(sql)) {
+                if (!sql.isEmpty() && SRSProSupport.isRepeatable(sql) && !sql.contains("DEFAULT(")) {
                     return sql;
                 }
             } catch (IgnoreMeException rejected) {
@@ -306,7 +258,7 @@ public class MySQLSRSOracle extends SRSCore<MySQLGlobalState> {
     /** Truth values (1 TRUE, 0 FALSE, 2 UNKNOWN) of the candidates on a sample; null on an expected error, empty on a timeout. */
     @Override
     protected List<byte[]> probe(List<String> candidates, String from, String where) throws SQLException {
-        return SRSSupport.probe(this.state, candidates, from + (where == null ? "" : " WHERE " + where) + " LIMIT " + SAMPLE_ROWS, this.options.getSRSPredicateProbeTimeoutSeconds(), this.errors, error -> error instanceof SQLTimeoutException);
+        return SRSProSupport.probe(this.state, candidates, from + (where == null ? "" : " WHERE " + where) + " LIMIT " + SAMPLE_ROWS, this.options.getSRSPredicateProbeTimeoutSeconds(), this.errors, error -> error instanceof SQLTimeoutException);
     }
 
     /**
@@ -320,17 +272,9 @@ public class MySQLSRSOracle extends SRSCore<MySQLGlobalState> {
             return rows;
         }
         String sql = chance(10) && query.startsWith("SELECT ") ? "SELECT /*+ " + Randomly.fromOptions(HINTS) + " */ " + query.substring(7) : query;
-        long started = System.nanoTime();
         this.executed.put(query, sql);
-        try {
-            rows = ComparatorHelper.getResultSetAllColumnAsStringExact(label(role, sql), this.errors, this.state, true,
-                    columns -> this.metadata.put(query, MySQLSRSResultComparator.captureMetadata(columns)), MAX_ROWS);
-        } catch (IgnoreMeException skipped) {
-            throw skipped.getMessage() == null ? new IgnoreMeException("EXPECTED_QUERY_ERROR") : skipped;
-        }
-        if (this.attempt != null) {
-            this.attempt.query(role, rows.size(), System.nanoTime() - started);
-        }
+        rows = SRSProSupport.fetch(label(role, sql), this.errors, this.state, MAX_ROWS, this.attempt, role);
+        rows.forEach(row -> row.replaceAll(TiDBSRSProOracle::canonical));
         this.results.put(query, rows);
         return rows;
     }
@@ -347,12 +291,12 @@ public class MySQLSRSOracle extends SRSCore<MySQLGlobalState> {
 
     @Override
     protected boolean isNumeric(Column column) {
-        return !column.type.equals("VARCHAR");
+        return Arrays.asList("INT", "FLOATING", "DECIMAL", "NUMERIC").contains(column.type);
     }
 
     @Override
     protected boolean isText(Column column) {
-        return column.type.equals("VARCHAR");
+        return Arrays.asList("CHAR", "TEXT", "BLOB").contains(column.type);
     }
 
     @Override
@@ -360,16 +304,10 @@ public class MySQLSRSOracle extends SRSCore<MySQLGlobalState> {
         return isNumeric(first) == isNumeric(second) && isText(first) == isText(second);
     }
 
-    /** A column as a result value; FLOAT is reported as DOUBLE (keeping its sign) because MySQL prints a FLOAT column with six digits but its aggregates exactly. */
-    @Override
-    protected String value(Column column) {
-        return col(column) + (column.type.equals("FLOAT") ? " * 1E0" : "");
-    }
-
-    /** The collation key of a text value, so that ≡-equal values (case, accents) have the same key; FLOAT is reported as DOUBLE. */
+    /** The collation key of a text value: ≡-equal values (case, accents, padding) have the same key. */
     @Override
     protected String key(String expression, Column column) {
-        return column == null ? expression : isText(column) ? "HEX(WEIGHT_STRING(" + expression + "))" : column.type.equals("FLOAT") ? "(" + expression + " * 1E0)" : expression;
+        return column != null && isText(column) ? "HEX(WEIGHT_STRING(" + expression + "))" : expression;
     }
 
     /** Reports the columns f0.. of a merged result by collation key (comparison modulo ≡). */
@@ -385,17 +323,7 @@ public class MySQLSRSOracle extends SRSCore<MySQLGlobalState> {
 
     @Override
     protected boolean faithful(List<Column> out) {
-        return SRSSupport.signless(out) && out.stream().noneMatch(c -> c != null && isText(c));
-    }
-
-    /** The columns that a predicate may read above a projection: not FLOAT or ZEROFILL, whose text changes there. */
-    @Override
-    protected List<Column> stable(List<Column> scope) {
-        List<Column> stable = scope.stream().filter(c -> !c.lossy).collect(Collectors.toList());
-        if (stable.isEmpty()) {
-            throw new IgnoreMeException("NO_STABLE_COLUMN");
-        }
-        return stable;
+        return SRSProSupport.signless(out) && out.stream().noneMatch(c -> c != null && isText(c));
     }
 
     @Override
@@ -403,7 +331,7 @@ public class MySQLSRSOracle extends SRSCore<MySQLGlobalState> {
         return Randomly.fromOptions("WHERE", "ON", "HAVING", "OUTER");
     }
 
-    /** The number of rows on which p is TRUE, in one of MySQL's three spellings. */
+    /** The number of rows on which p is TRUE, in one of TiDB's three spellings. */
     @Override
     protected String conditionalCount(String p) {
         return Randomly.fromOptions("COUNT(CASE WHEN " + p + " THEN 1 END)", "SUM(CASE WHEN " + p + " THEN 1 ELSE 0 END)", "COUNT(IF(" + p + ", 1, NULL))");
@@ -411,101 +339,83 @@ public class MySQLSRSOracle extends SRSCore<MySQLGlobalState> {
 
     @Override
     protected long rows(Table table) {
-        return Math.max(1L, ((MySQLTable) table.raw).getNrRows(this.state));
+        return Math.max(1L, ((TiDBTable) table.raw).getNrRows(this.state));
     }
 
     /**
-     * Rule 19, set-operation partition (U8-U10).
-     * U8: (A EXCEPT B) INTERSECT B is empty
-     * U9: A = (A EXCEPT ALL B) UNION ALL (A INTERSECT ALL B)
-     * U10: (A UNION B) UNION ALL (A INTERSECT B) = (SELECT DISTINCT * FROM A) UNION ALL (SELECT DISTINCT * FROM B)
+     * Rule 23, limit forms (O1-O3, O6); τ orders by all columns, A = X WHERE p, B = X WHERE q.
+     * O1: SELECT * FROM A ORDER BY τ LIMIT 2147483647 = SELECT * FROM A ORDER BY τ
+     * O2: SELECT MIN(a) FROM A = SELECT (SELECT a FROM A WHERE a IS NOT NULL ORDER BY a LIMIT 1); MAX with DESC
+     * O3: SELECT * FROM (SELECT * FROM A ORDER BY τ LIMIT n) s ORDER BY τ LIMIT m = SELECT * FROM A ORDER BY τ LIMIT min(m, n)
+     * O6: SELECT * FROM (A UNION ALL B) ORDER BY τ LIMIT n
+     *     = SELECT * FROM ((SELECT * FROM A ORDER BY τ LIMIT n) UNION ALL (SELECT * FROM B ORDER BY τ LIMIT n)) ORDER BY τ LIMIT n
      */
-    private void setOperationPartition() throws SQLException {
-        String[] ab = new String[2];
-        List<Column> out = setInputs(ab);
-        List<Column> keys = keyless(out);
-        String a = ab[0];
-        String b = ab[1];
-        switch (pick(3)) {
+    private void limitForms() throws SQLException {
+        List<Column> scope = this.left.columns;
+        int width = scope.size();
+        List<String> pq = choose(scope, 2, from(this.left), null);
+        String a = filter(null, pq.get(0), "WHERE");
+        String b = filter(null, pq.get(1), "WHERE");
+        int n = 1 + pick(10);
+        int m = 1 + pick(10);
+        switch (pick(4)) {
         case 0:
-            relate("U8", Form.DISJOINT, keys, list(keyed(setOp(a, "EXCEPT", b), out)), list(keyed(b, out)));
+            this.ids = "O1";
+            verify(Check.SEQUENCE, "SYNTHESIS", list(ordered(a, width, " LIMIT 2147483647")), list(ordered(a, width, "")));
             break;
         case 1:
-            relate("U9", Form.UNION, keys, list(keyed(a, out)), list(keyed(setOp(a, "EXCEPT ALL", b), out), keyed(setOp(a, "INTERSECT ALL", b), out)));
+            Column c = Randomly.fromList(scope);
+            boolean max = Randomly.getBoolean();
+            String p = Randomly.getBoolean() ? pq.get(0) : col(c) + " " + Randomly.fromOptions("<", "<=", "=", ">=", ">") + " " + literal(c, false);
+            String where = from(this.left) + " WHERE (" + p + ")";
+            List<Column> out = Collections.singletonList(c);
+            equal("O2", keyless(out), keyed("SELECT " + (max ? "MAX(" : "MIN(") + col(c) + ") AS f0" + where, out),
+                    keyed("SELECT (SELECT " + col(c) + where + " AND " + col(c) + " IS NOT NULL ORDER BY " + col(c) + (max ? " DESC" : "") + " LIMIT 1) AS f0", out));
+            break;
+        case 2:
+            this.ids = "O3";
+            verify(Check.SEQUENCE, "SYNTHESIS", list(ordered(ordered(a, width, " LIMIT " + n), width, " LIMIT " + m)), list(ordered(a, width, " LIMIT " + Math.min(n, m))));
             break;
         default:
-            relate("U10", Form.UNION, keys, list(keyed(setOp(a, "UNION", b), out), keyed(setOp(a, "INTERSECT", b), out)),
-                    list(keyed("SELECT DISTINCT * FROM (" + a + ") a", out), keyed("SELECT DISTINCT * FROM (" + b + ") b", out)));
+            this.ids = "O6";
+            verify(Check.SEQUENCE, "SYNTHESIS", list(ordered(setOp(a, "UNION ALL", b), width, " LIMIT " + n)),
+                    list(ordered(setOp(ordered(a, width, " LIMIT " + n), "UNION ALL", ordered(b, width, " LIMIT " + n)), width, " LIMIT " + n)));
         }
-    }
-
-    /** Two union-compatible inputs with their columns: X under two filters, or X LEFT JOIN Y and X RIGHT JOIN Y on one θ. */
-    private List<Column> setInputs(String[] ab) throws SQLException {
-        if (pick(4) == 0) {
-            String theta = theta();
-            ab[0] = "SELECT " + cols(both()) + join("LEFT", theta);
-            ab[1] = "SELECT " + cols(both()) + join("RIGHT", theta);
-            return both();
-        }
-        List<String> qr = choose(this.left.columns, 2, from(this.left), null);
-        ab[0] = filter(null, qr.get(0), "WHERE");
-        ab[1] = filter(null, qr.get(1), "WHERE");
-        return this.left.columns;
     }
 
     /**
-     * Rule 21, aggregate across join (A5, A6); L(k, v) from X, R(k) from Y, ~ is = or <=>. Keys of one type are
-     * compared as they are, other keys by the collation key of their text, so that a row of L matches one group of R.
-     * A5: SELECT L.k, L.v, (SELECT COUNT(*) FROM R WHERE R.k ~ L.k) FROM L
-     *     = SELECT L.k, L.v, COALESCE(a.n, 0) FROM L LEFT JOIN (SELECT k, COUNT(*) n FROM R GROUP BY k) a ON L.k ~ a.k
-     *     = SELECT L.k, L.v, a.n FROM L LEFT JOIN LATERAL (SELECT COUNT(*) n FROM R WHERE R.k ~ L.k) a ON TRUE
-     * A6: SELECT L.k, COUNT(*) FROM L LEFT JOIN R ON L.k ~ R.k GROUP BY L.k
-     *     = SELECT L.k, SUM(COALESCE(a.n, 1)) FROM L LEFT JOIN (SELECT k, COUNT(*) n FROM R GROUP BY k) a ON L.k ~ a.k GROUP BY L.k
+     * Rule 25, projection cascade (M1) over any join J of X and Y, A a subset of the columns B:
+     * SELECT A FROM J = SELECT A FROM (SELECT B FROM J) w = WITH w AS (SELECT B FROM J) SELECT A FROM w
      */
-    private void aggregateAcrossJoin() throws SQLException {
-        Column[] pair = keyPair(true);
-        Column v = Randomly.fromList(this.left.columns);
-        boolean bucket = isInteger(pair[0]) && isInteger(pair[1]) && pick(4) == 0;
-        Column key = bucket || !pair[0].type.equals(pair[1].type) || isText(pair[0]) ? null : pair[0];
-        String l = " FROM (" + keyValue(this.left, pair[0], v, bucket, key == null && !bucket) + ") l";
-        String right = keyValue(this.right, pair[1], pair[1], bucket, key == null && !bucket);
-        String r = "(" + (pick(4) == 0 ? "SELECT t.k FROM (" + right + ") t WHERE FALSE" : right) + ")";
-        String eq = Randomly.fromOptions(" = ", " <=> ");
-        String counts = " LEFT JOIN (SELECT r0.k, COUNT(*) AS n FROM " + r + " r0 GROUP BY r0.k) a ON l.k" + eq + "a.k";
-        if (Randomly.getBoolean()) {
-            List<Column> out = Arrays.asList(key, v, null);
-            equal("A5", out, "SELECT l.k AS f0, l.v AS f1, (SELECT COUNT(*) FROM " + r + " r WHERE r.k" + eq + "l.k) AS f2" + l,
-                    "SELECT l.k AS f0, l.v AS f1, COALESCE(a.n, 0) AS f2" + l + counts,
-                    "SELECT l.k AS f0, l.v AS f1, a.n AS f2" + l + " LEFT JOIN LATERAL (SELECT COUNT(*) AS n FROM " + r + " r WHERE r.k" + eq + "l.k) a ON TRUE");
-        } else {
-            List<Column> out = Arrays.asList(key, null);
-            equal("A6", out, keyed("SELECT l.k AS f0, COUNT(*) AS f1" + l + " LEFT JOIN " + r + " r ON l.k" + eq + "r.k GROUP BY l.k", out),
-                    keyed("SELECT l.k AS f0, SUM(COALESCE(a.n, 1)) AS f1" + l + counts + " GROUP BY l.k", out));
+    private void projectionCascade() throws SQLException {
+        String theta = theta();
+        String type = Randomly.fromOptions("INNER", "LEFT", "RIGHT", "STRAIGHT", "CROSS", "NATURAL", "SEMI", "ANTI");
+        boolean subquery = type.equals("SEMI") || type.equals("ANTI");
+        List<Column> wide = subquery ? this.left.columns : both();
+        String from = subquery ? from(this.left) + " WHERE " + (type.equals("ANTI") ? "NOT " : "") + exists(theta)
+                : type.equals("NATURAL") ? join(type, null) : type.equals("CROSS") ? join(type, null) + " WHERE " + theta : join(type, theta);
+        List<Integer> kept = Randomly.nonEmptySubset(IntStream.range(0, wide.size()).boxed().collect(Collectors.toList()));
+        List<Column> narrow = kept.stream().map(wide::get).collect(Collectors.toList());
+        String names = IntStream.range(0, kept.size()).mapToObj(i -> "w.f" + kept.get(i) + " AS f" + i).collect(Collectors.joining(", "));
+        String inner = "SELECT " + cols(wide) + from;
+        equal("M1", narrow, "SELECT " + cols(narrow) + from, "SELECT " + names + " FROM (" + inner + ") w", "WITH w AS (" + inner + ") SELECT " + names + " FROM w");
+    }
+
+    /** Digits that the driver returns as bytes (BOOL and BIT after a set operation) are numbers. */
+    private static String canonical(String value) {
+        if (value != null && value.matches("B:(2d)?(3[0-9])+")) {
+            value = "N:" + new BigDecimal(new String(new java.math.BigInteger(value.substring(2), 16).toByteArray())).toPlainString();
         }
-    }
-
-    /** Input T(k, v) of the aggregate rules: key (as it is, bucketed, or as a collation key) and value of a table, optionally all-NULL, filtered and duplicated. */
-    private String keyValue(Table table, Column k, Column v, boolean bucket, boolean collationKey) {
-        String key = bucket ? "CASE WHEN " + col(k) + " IS NULL THEN NULL ELSE " + col(k) + " % 3 END" : collationKey ? "HEX(WEIGHT_STRING(CAST(" + col(k) + " AS CHAR)))" : col(k);
-        String value = pick(5) == 0 ? "CAST(NULL AS SIGNED)" : col(v);
-        int filter = pick(4);
-        String base = "SELECT " + key + " AS k, " + value + " AS v" + from(table) + (filter == 0 ? " WHERE " + col(k) + " IS NOT NULL" : filter == 1 ? " WHERE " + predicate(table.columns) : "");
-        return pick(4) == 0 ? base + " UNION ALL " + base : base;
-    }
-
-    /** Orders two numeric BETWEEN bounds ascending, or descending for the lane that tests an empty range. */
-    static String[] orderNumericBetweenBounds(String first, String second, boolean descending) {
-        int order = new BigDecimal(first).compareTo(new BigDecimal(second));
-        return (descending ? order < 0 : order > 0) ? new String[] { second, first } : new String[] { first, second };
+        return value;
     }
 
     private static boolean isBoolean(Column column) {
-        return false;
+        return column.type.equals("BOOL");
     }
 
-    /** An input under its alias (C1): the base table or, one time in five, a filtered derived table with the same columns. */
-    private Table input(MySQLTable raw, String alias) throws SQLException {
-        Table table = new Table(raw, alias, quote(raw.getName()), column -> String.valueOf(column.getType()));
+    /** An input under its alias (any input, Section III-B): the base table or, one time in five, a filtered derived table with the same columns. */
+    private Table input(TiDBTable raw, String alias) throws SQLException {
+        Table table = new Table(raw, alias, quote(raw.getName()), column -> ((TiDBCompositeDataType) column.getType()).getPrimitiveDataType().name());
         if (table.columns.isEmpty()) {
             throw new IgnoreMeException("NO_COLUMNS");
         }
@@ -523,9 +433,9 @@ public class MySQLSRSOracle extends SRSCore<MySQLGlobalState> {
             lossy = new HashSet<>();
             Set<String> marked = lossy;
             try {
-                SRSSupport.query(this.state, "SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = '"
+                SRSProSupport.query(this.state, "SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = '"
                         + table.name + "' AND COLUMN_TYPE LIKE '%zerofill%'", row -> marked.add(row.getString(1)));
-                SRSSupport.query(this.state, "SELECT " + table.columns.stream().map(c -> quote(c.name)).collect(Collectors.joining(", ")) + " FROM " + quote(table.name) + " LIMIT 16", row -> {
+                SRSProSupport.query(this.state, "SELECT " + table.columns.stream().map(c -> quote(c.name)).collect(Collectors.joining(", ")) + " FROM " + quote(table.name) + " LIMIT 16", row -> {
                     this.nonEmpty.add(table.name);
                     for (int i = 0; i < table.columns.size(); ++i) {
                         observe(table.columns.get(i), row.getObject(i + 1));
@@ -539,7 +449,7 @@ public class MySQLSRSOracle extends SRSCore<MySQLGlobalState> {
             this.zerofill.put(table.name, lossy);
         }
         for (Column column : table.columns) {
-            column.lossy = lossy.contains(column.name) || column.type.equals("FLOAT");
+            column.lossy = lossy.contains(column.name);
         }
     }
 
@@ -551,7 +461,7 @@ public class MySQLSRSOracle extends SRSCore<MySQLGlobalState> {
         if (isBoolean(column)) {
             literal = Boolean.parseBoolean(value.toString()) || "1".equals(value.toString()) ? "TRUE" : "FALSE";
         } else if (isText(column)) {
-            literal = MySQLConstant.createStringConstant(value.toString()).getTextRepresentation();
+            literal = TiDBConstant.createStringConstant(value.toString()).toString();
         } else {
             try {
                 literal = new BigDecimal(value.toString()).stripTrailingZeros().toPlainString();
@@ -559,7 +469,7 @@ public class MySQLSRSOracle extends SRSCore<MySQLGlobalState> {
                 return;
             }
         }
-        SRSSupport.remember(this.observed, column, literal);
+        SRSProSupport.remember(this.observed, column, literal);
     }
 
     @Override
@@ -620,6 +530,40 @@ public class MySQLSRSOracle extends SRSCore<MySQLGlobalState> {
     }
 
     /**
+     * Rule 19, set-operation partition (U8-U10).
+     * U8: (A EXCEPT B) INTERSECT B is empty
+     * U9: needs EXCEPT ALL and INTERSECT ALL, which TiDB does not support
+     * U10: (A UNION B) UNION ALL (A INTERSECT B) = (SELECT DISTINCT * FROM A) UNION ALL (SELECT DISTINCT * FROM B)
+     */
+    private void setOperationPartition() throws SQLException {
+        String[] ab = new String[2];
+        List<Column> out = setInputs(ab);
+        List<Column> keys = keyless(out);
+        String a = ab[0];
+        String b = ab[1];
+        if (Randomly.getBoolean()) {
+            relate("U8", Form.DISJOINT, keys, list(keyed(setOp(a, "EXCEPT", b), out)), list(keyed(b, out)));
+        } else {
+            relate("U10", Form.UNION, keys, list(keyed(setOp(a, "UNION", b), out), keyed(setOp(a, "INTERSECT", b), out)),
+                    list(keyed("SELECT DISTINCT * FROM (" + a + ") a", out), keyed("SELECT DISTINCT * FROM (" + b + ") b", out)));
+        }
+    }
+
+    /** Two union-compatible inputs with their columns: X under two filters, or X LEFT JOIN Y and X RIGHT JOIN Y on one θ. */
+    private List<Column> setInputs(String[] ab) throws SQLException {
+        if (pick(4) == 0) {
+            String theta = theta();
+            ab[0] = "SELECT " + cols(both()) + join("LEFT", theta);
+            ab[1] = "SELECT " + cols(both()) + join("RIGHT", theta);
+            return both();
+        }
+        List<String> qr = choose(this.left.columns, 2, from(this.left), null);
+        ab[0] = filter(null, qr.get(0), "WHERE");
+        ab[1] = filter(null, qr.get(1), "WHERE");
+        return this.left.columns;
+    }
+
+    /**
      * Rule 20, grouping and aggregate forms (A1-A4) over T(k, v), a key and a value of X.
      * A1: SELECT k, v FROM T GROUP BY k, v = SELECT DISTINCT k, v FROM T
      * A2: SELECT k, COUNT(DISTINCT v) FROM T GROUP BY k = SELECT k, COUNT(v) FROM (SELECT DISTINCT k, v FROM T) d GROUP BY k
@@ -652,6 +596,44 @@ public class MySQLSRSOracle extends SRSCore<MySQLGlobalState> {
             equal("A4", keyless(out), keyed("SELECT t.k AS f0, " + aggregates("t.v", v, false) + t + " GROUP BY t.k", out),
                     keyed("SELECT g.f0, " + aggregates(null, v, true) + " FROM (SELECT t.k AS f0, " + aggregates("t.v", v, false) + t + " GROUP BY t.k, t.v) g GROUP BY g.f0", out));
         }
+    }
+
+    /**
+     * Rule 21, aggregate across join (A5, A6); L(k, v) from X, R(k) from Y, ~ is = or <=>. Keys of one type are
+     * compared as they are, other keys by the collation key of their text, so that a row of L matches one group of R.
+     * A5: SELECT L.k, L.v, (SELECT COUNT(*) FROM R WHERE R.k ~ L.k) FROM L
+     *     = SELECT L.k, L.v, COALESCE(a.n, 0) FROM L LEFT JOIN (SELECT k, COUNT(*) n FROM R GROUP BY k) a ON L.k ~ a.k
+     * A6: SELECT L.k, COUNT(*) FROM L LEFT JOIN R ON L.k ~ R.k GROUP BY L.k
+     *     = SELECT L.k, SUM(COALESCE(a.n, 1)) FROM L LEFT JOIN (SELECT k, COUNT(*) n FROM R GROUP BY k) a ON L.k ~ a.k GROUP BY L.k
+     */
+    private void aggregateAcrossJoin() throws SQLException {
+        Column[] pair = keyPair(true);
+        Column v = Randomly.fromList(this.left.columns);
+        boolean bucket = isInteger(pair[0]) && isInteger(pair[1]) && pick(4) == 0;
+        Column key = bucket || !pair[0].type.equals(pair[1].type) || isText(pair[0]) ? null : pair[0];
+        String l = " FROM (" + keyValue(this.left, pair[0], v, bucket, key == null && !bucket) + ") l";
+        String right = keyValue(this.right, pair[1], pair[1], bucket, key == null && !bucket);
+        String r = "(" + (pick(4) == 0 ? "SELECT t.k FROM (" + right + ") t WHERE FALSE" : right) + ")";
+        String eq = Randomly.fromOptions(" = ", " <=> ");
+        String counts = " LEFT JOIN (SELECT r0.k, COUNT(*) AS n FROM " + r + " r0 GROUP BY r0.k) a ON l.k" + eq + "a.k";
+        if (Randomly.getBoolean()) {
+            List<Column> out = Arrays.asList(key, v, null);
+            equal("A5", out, "SELECT l.k AS f0, l.v AS f1, (SELECT COUNT(*) FROM " + r + " r WHERE r.k" + eq + "l.k) AS f2" + l,
+                    "SELECT l.k AS f0, l.v AS f1, COALESCE(a.n, 0) AS f2" + l + counts);
+        } else {
+            List<Column> out = Arrays.asList(key, null);
+            equal("A6", out, keyed("SELECT l.k AS f0, COUNT(*) AS f1" + l + " LEFT JOIN " + r + " r ON l.k" + eq + "r.k GROUP BY l.k", out),
+                    keyed("SELECT l.k AS f0, SUM(COALESCE(a.n, 1)) AS f1" + l + counts + " GROUP BY l.k", out));
+        }
+    }
+
+    /** Input T(k, v) of the aggregate rules: key (as it is, bucketed, or as a collation key) and value of a table, optionally all-NULL, filtered and duplicated. */
+    private String keyValue(Table table, Column k, Column v, boolean bucket, boolean collationKey) {
+        String key = bucket ? "CASE WHEN " + col(k) + " IS NULL THEN NULL ELSE " + col(k) + " % 3 END" : collationKey ? "HEX(WEIGHT_STRING(CAST(" + col(k) + " AS CHAR)))" : col(k);
+        String value = pick(5) == 0 ? "CAST(NULL AS SIGNED)" : col(v);
+        int filter = pick(4);
+        String base = "SELECT " + key + " AS k, " + value + " AS v" + from(table) + (filter == 0 ? " WHERE " + col(k) + " IS NOT NULL" : filter == 1 ? " WHERE " + predicate(table.columns) : "");
+        return pick(4) == 0 ? base + " UNION ALL " + base : base;
     }
 
     /**
@@ -703,47 +685,6 @@ public class MySQLSRSOracle extends SRSCore<MySQLGlobalState> {
     }
 
     /**
-     * Rule 23, limit forms (O1-O3, O6); τ orders by all columns, A = X WHERE p, B = X WHERE q.
-     * O1: SELECT * FROM A ORDER BY τ LIMIT 2147483647 = SELECT * FROM A ORDER BY τ
-     * O2: SELECT MIN(a) FROM A = SELECT (SELECT a FROM A WHERE a IS NOT NULL ORDER BY a LIMIT 1); MAX with DESC
-     * O3: SELECT * FROM (SELECT * FROM A ORDER BY τ LIMIT n) s ORDER BY τ LIMIT m = SELECT * FROM A ORDER BY τ LIMIT min(m, n)
-     * O6: SELECT * FROM (A UNION ALL B) ORDER BY τ LIMIT n
-     *     = SELECT * FROM ((SELECT * FROM A ORDER BY τ LIMIT n) UNION ALL (SELECT * FROM B ORDER BY τ LIMIT n)) ORDER BY τ LIMIT n
-     */
-    private void limitForms() throws SQLException {
-        List<Column> scope = this.left.columns;
-        int width = scope.size();
-        List<String> pq = choose(scope, 2, from(this.left), null);
-        String a = filter(null, pq.get(0), "WHERE");
-        String b = filter(null, pq.get(1), "WHERE");
-        int n = 1 + pick(10);
-        int m = 1 + pick(10);
-        switch (pick(4)) {
-        case 0:
-            this.ids = "O1";
-            verify(Check.SEQUENCE, "SYNTHESIS", list(ordered(a, width, " LIMIT 2147483647")), list(ordered(a, width, "")));
-            break;
-        case 1:
-            Column c = Randomly.fromList(scope);
-            boolean max = Randomly.getBoolean();
-            String p = Randomly.getBoolean() ? pq.get(0) : col(c) + " " + Randomly.fromOptions("<", "<=", "=", ">=", ">") + " " + literal(c, false);
-            String where = from(this.left) + " WHERE (" + p + ")";
-            List<Column> out = Collections.singletonList(c);
-            equal("O2", keyless(out), keyed("SELECT " + (max ? "MAX(" : "MIN(") + col(c) + ") AS f0" + where, out),
-                    keyed("SELECT (SELECT " + col(c) + where + " AND " + col(c) + " IS NOT NULL ORDER BY " + col(c) + (max ? " DESC" : "") + " LIMIT 1) AS f0", out));
-            break;
-        case 2:
-            this.ids = "O3";
-            verify(Check.SEQUENCE, "SYNTHESIS", list(ordered(ordered(a, width, " LIMIT " + n), width, " LIMIT " + m)), list(ordered(a, width, " LIMIT " + Math.min(n, m))));
-            break;
-        default:
-            this.ids = "O6";
-            verify(Check.SEQUENCE, "SYNTHESIS", list(ordered(setOp(a, "UNION ALL", b), width, " LIMIT " + n)),
-                    list(ordered(setOp(ordered(a, width, " LIMIT " + n), "UNION ALL", ordered(b, width, " LIMIT " + n)), width, " LIMIT " + n)));
-        }
-    }
-
-    /**
      * Rule 24, prefix relations (O4, O5); τ orders by all columns.
      * O4: SELECT DISTINCT * FROM A ORDER BY τ LIMIT m and SELECT DISTINCT * FROM A ORDER BY τ LIMIT 18446744073709551615 OFFSET m share no row
      * O5: SELECT * FROM A ORDER BY τ LIMIT m+n = (SELECT * FROM A ORDER BY τ LIMIT m) UNION ALL (SELECT * FROM A ORDER BY τ LIMIT n OFFSET m)
@@ -761,24 +702,6 @@ public class MySQLSRSOracle extends SRSCore<MySQLGlobalState> {
         } else {
             relate("O5", Form.UNION, scope, list(ordered(a, width, " LIMIT " + (m + n))), list(ordered(a, width, " LIMIT " + m), ordered(a, width, " LIMIT " + n + " OFFSET " + m)));
         }
-    }
-
-    /**
-     * Rule 25, projection cascade (M1) over any join J of X and Y, A a subset of the columns B:
-     * SELECT A FROM J = SELECT A FROM (SELECT B FROM J) w = WITH w AS (SELECT B FROM J) SELECT A FROM w
-     */
-    private void projectionCascade() throws SQLException {
-        String theta = theta();
-        String type = Randomly.fromOptions("INNER", "LEFT", "RIGHT", "STRAIGHT", "CROSS", "NATURAL", "SEMI", "ANTI");
-        boolean subquery = type.equals("SEMI") || type.equals("ANTI");
-        List<Column> wide = subquery ? this.left.columns : both();
-        String from = subquery ? from(this.left) + " WHERE " + (type.equals("ANTI") ? "NOT " : "") + exists(theta)
-                : type.equals("NATURAL") ? join(type, null) : type.equals("CROSS") ? join(type, null) + " WHERE " + theta : join(type, theta);
-        List<Integer> kept = Randomly.nonEmptySubset(IntStream.range(0, wide.size()).boxed().collect(Collectors.toList()));
-        List<Column> narrow = kept.stream().map(wide::get).collect(Collectors.toList());
-        String names = IntStream.range(0, kept.size()).mapToObj(i -> "w.f" + kept.get(i) + " AS f" + i).collect(Collectors.joining(", "));
-        String inner = "SELECT " + cols(wide) + from;
-        equal("M1", narrow, "SELECT " + cols(narrow) + from, "SELECT " + names + " FROM (" + inner + ") w", "WITH w AS (" + inner + ") SELECT " + names + " FROM w");
     }
 
     /** COUNT(*), MIN, MAX and (integers only) SUM of a value as f1..; outer combines the same aggregates of a finer grouping g. */

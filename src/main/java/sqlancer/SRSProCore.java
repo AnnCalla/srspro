@@ -1,13 +1,13 @@
 package sqlancer;
 
-import static sqlancer.common.oracle.SRSSupport.and;
-import static sqlancer.common.oracle.SRSSupport.chance;
-import static sqlancer.common.oracle.SRSSupport.concat;
-import static sqlancer.common.oracle.SRSSupport.is;
-import static sqlancer.common.oracle.SRSSupport.list;
-import static sqlancer.common.oracle.SRSSupport.not;
-import static sqlancer.common.oracle.SRSSupport.or;
-import static sqlancer.common.oracle.SRSSupport.pick;
+import static sqlancer.common.oracle.SRSProSupport.and;
+import static sqlancer.common.oracle.SRSProSupport.chance;
+import static sqlancer.common.oracle.SRSProSupport.concat;
+import static sqlancer.common.oracle.SRSProSupport.is;
+import static sqlancer.common.oracle.SRSProSupport.list;
+import static sqlancer.common.oracle.SRSProSupport.not;
+import static sqlancer.common.oracle.SRSProSupport.or;
+import static sqlancer.common.oracle.SRSProSupport.pick;
 
 import java.sql.SQLException;
 import java.util.ArrayList;
@@ -23,30 +23,34 @@ import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
 
-import sqlancer.common.oracle.SRSStatistics;
-import sqlancer.common.oracle.SRSSupport;
-import sqlancer.common.oracle.SRSSupport.Check;
-import sqlancer.common.oracle.SRSSupport.Column;
-import sqlancer.common.oracle.SRSSupport.Form;
-import sqlancer.common.oracle.SRSSupport.Rule;
-import sqlancer.common.oracle.SRSSupport.Table;
+import sqlancer.common.oracle.SRSProStatistics;
+import sqlancer.common.oracle.SRSProSupport;
+import sqlancer.common.oracle.SRSProSupport.Check;
+import sqlancer.common.oracle.SRSProSupport.Column;
+import sqlancer.common.oracle.SRSProSupport.Form;
+import sqlancer.common.oracle.SRSProSupport.Rule;
+import sqlancer.common.oracle.SRSProSupport.Table;
 import sqlancer.common.oracle.TestOracle;
 import sqlancer.common.query.ExpectedErrors;
 
 /**
- * Shared core of the SRSPro oracles: the predicate (P) and join (J) rules of the rule table, the predicate layer,
- * propagation through shared operations (Section 4.2) and results checking (Section 5). Each DBMS has one oracle
- * file that extends this class, registers the rules it runs with {@link #rule(int, Rule)}, implements its own
- * U, A, O, M and DBMS-specific rules, and supplies its dialect through the hooks below.
+ * Shared core of the SRSPro oracles: the join (J) and predicate (P) rules of the rule table, the predicate layer,
+ * propagation through shared operations (Section III-C, Proposition 4) and results checking (Section III-D). Each
+ * DBMS has one oracle file that extends this class, registers the rules it runs with {@link #rule(int, Rule)},
+ * implements its own A, M, O and U rules and DBMS-specific rules, and supplies its dialect through the hooks below.
  *
  * A rule synthesizes queries over the inputs X (alias l), Y (alias r) and Z (alias z) that satisfy an exact relation
- * and hands them to relate(), which checks the relation and propagates it through shared operations. Rule numbers:
- * 1 P1-P26, 2 P27-P28, 3 P29, 4 P30-P32, 5 P33-P34, 6 P35-P38 and P42, 7 P39-P41, 8 J1-J4, 9 J5-J6, 10 J7-J9,
- * 11 J10-J12, 12 J13, 13 J14, 14 J15, 15 J16-J18, 16 J19-J21; the U, A, O and M rules (17-25) and the DBMS-specific
- * rules are implemented by the DBMS files. A DBMS registers the rules that found bugs in it with rule() and the other
- * rules of the inventory with spare(), which run only when forced with --srs-rule.
+ * and hands them to relate(), which checks the relation and propagates it through shared operations.
+ *
+ * Rules 1-25 implement the 89 synthesis rules of the paper, whose categories are J, P, A, M, O and U; the rule
+ * numbers predate that order and are kept so that --srs-rule and existing logs keep their meaning. With the IDs of the
+ * paper's rule table: J is 8 J1-J4, 9 J5-J6, 10 J7-J9, 11 J10-J12, 12 J13, 13 J14, 14 J15, 15 J16-J18, 16 J19-J21;
+ * P is 1 P1-P26, 2 P27-P28, 3 P29, 4 P30-P32, 5 P33-P34, 6 P35-P38 and P42, 7 P39-P41; A is 20-22, M is 25, O is
+ * 23-24 and U is 17-19, which the DBMS files implement. Rules 26-30 cover DBMS-specific features (such as PostgreSQL's
+ * partitioned tables, rule 28) and are outside the 89 rules. A DBMS registers the rules that found bugs in it with
+ * rule() and the other rules with spare(), which run only when forced with --srs-rule.
  */
-public abstract class SRSCore<G extends SQLGlobalState<?, ?>> implements TestOracle<G> {
+public abstract class SRSProCore<G extends SQLGlobalState<?, ?>> implements TestOracle<G> {
     protected static final int CANDIDATES = 8;
     protected static final int SAMPLE_ROWS = 32;
     protected static final int MAX_ROWS = 100000;
@@ -54,8 +58,8 @@ public abstract class SRSCore<G extends SQLGlobalState<?, ?>> implements TestOra
 
     protected final G state;
     protected final ExpectedErrors errors;
-    protected final SRSStatistics statistics;
-    protected SRSStatistics.Attempt attempt;
+    protected final SRSProStatistics statistics;
+    protected SRSProStatistics.Attempt attempt;
     protected final Map<String, List<String>> observed = new HashMap<>();
     protected final Set<String> nonEmpty = new HashSet<>();
     protected final Map<String, List<List<String>>> results = new HashMap<>();
@@ -72,14 +76,14 @@ public abstract class SRSCore<G extends SQLGlobalState<?, ?>> implements TestOra
     protected String ids;
     protected boolean closed;
 
-    protected SRSCore(G state, boolean statistics, String dbms) {
+    protected SRSProCore(G state, boolean statistics, String dbms) {
         this(state, statistics, dbms, new ExpectedErrors());
     }
 
     /** errors: the expected errors of the DBMS, possibly a subclass that records which one was matched. */
-    protected SRSCore(G state, boolean statistics, String dbms, ExpectedErrors errors) {
+    protected SRSProCore(G state, boolean statistics, String dbms, ExpectedErrors errors) {
         this.state = state;
-        this.statistics = statistics ? SRSStatistics.process(dbms) : null;
+        this.statistics = statistics ? SRSProStatistics.process(dbms) : null;
         this.errors = errors;
     }
 
@@ -95,7 +99,7 @@ public abstract class SRSCore<G extends SQLGlobalState<?, ?>> implements TestOra
 
     @Override
     public void check() throws SQLException {
-        SRSSupport.counted(this.statistics, attempt -> this.attempt = attempt, this::checkInternal);
+        SRSProSupport.counted(this.statistics, attempt -> this.attempt = attempt, this::checkInternal);
     }
 
     /** Draws the inputs X, Y, Z and one of the registered rules, then runs the rule. */
@@ -115,7 +119,7 @@ public abstract class SRSCore<G extends SQLGlobalState<?, ?>> implements TestOra
         newCheck();
         int forced = forcedRule();
         Map<Integer, Rule> pool = this.spares.containsKey(forced) ? this.spares : this.rules;
-        this.rule = SRSSupport.rule(forced, pool.keySet().stream().mapToInt(Integer::intValue).toArray(), this.attempt);
+        this.rule = SRSProSupport.rule(forced, pool.keySet().stream().mapToInt(Integer::intValue).toArray(), this.attempt);
         pool.get(this.rule).run();
     }
 
@@ -224,7 +228,7 @@ public abstract class SRSCore<G extends SQLGlobalState<?, ?>> implements TestOra
 
     /** Columns whose ≡-equal values are identical and signless, so that a bag intersection separates the parts. */
     protected boolean faithful(List<Column> out) {
-        return SRSSupport.signless(out);
+        return SRSProSupport.signless(out);
     }
 
     /** The columns that a predicate may read above a projection. */
@@ -298,7 +302,7 @@ public abstract class SRSCore<G extends SQLGlobalState<?, ?>> implements TestOra
 
     protected long rows(Table table) throws SQLException {
         long[] count = { 0 };
-        SRSSupport.query(this.state, "SELECT COUNT(*) FROM " + table.from + " t", row -> count[0] = row.getLong(1));
+        SRSProSupport.query(this.state, "SELECT COUNT(*) FROM " + table.from + " t", row -> count[0] = row.getLong(1));
         return Math.max(1L, count[0]);
     }
 
@@ -412,7 +416,7 @@ public abstract class SRSCore<G extends SQLGlobalState<?, ?>> implements TestOra
     /**
      * Rule 3, filter disjointness (P29): no row is returned by two of
      * SELECT * FROM X JOIN Y ON θ WHERE p, ... WHERE NOT (p), ... WHERE (p) IS UNKNOWN,
-     * nor by two filters that are never TRUE together (see opposite()). Each side may be restricted further (C3).
+     * nor by two filters that are never TRUE together (see opposite()). Each side may be restricted further (Proposition 3(3)).
      */
     protected void filterDisjointness() throws SQLException {
         String theta = theta();
@@ -465,7 +469,7 @@ public abstract class SRSCore<G extends SQLGlobalState<?, ?>> implements TestOra
      * Rule 5, filter across set operations (P33, P34); A = SELECT * FROM X WHERE q, B = SELECT * FROM X WHERE r.
      * P33: SELECT * FROM (A UNION ALL B) s WHERE p = (SELECT * FROM A WHERE p) UNION ALL (SELECT * FROM B WHERE p)
      *      = (SELECT * FROM X WHERE (p) AND (q)) UNION ALL (SELECT * FROM X WHERE (p) AND (r))
-     * P34: the same for UNION, INTERSECT [ALL] and EXCEPT [ALL], where p compares by collation only (Lemma 2)
+     * P34: the same for UNION, INTERSECT [ALL] and EXCEPT [ALL], where p compares by collation only, so it has one truth value on each ≡-class (Section III-B)
      */
     protected void filterAcrossSetOperations() throws SQLException {
         List<Column> scope = this.left.columns;
@@ -801,7 +805,7 @@ public abstract class SRSCore<G extends SQLGlobalState<?, ?>> implements TestOra
         if (scope.isEmpty()) {
             throw new IgnoreMeException("NO_COLUMNS");
         }
-        return SRSSupport.tree(atoms, () -> atom(scope, safe));
+        return SRSProSupport.tree(atoms, () -> atom(scope, safe));
     }
 
     /**
@@ -811,7 +815,7 @@ public abstract class SRSCore<G extends SQLGlobalState<?, ?>> implements TestOra
     protected List<String> choose(List<Column> scope, int arity, String from, String where) throws SQLException {
         boolean raw = chance(rawPredicateProbability());
         List<String> candidates = Stream.generate(() -> predicate(scope)).limit(raw ? arity : CANDIDATES).collect(Collectors.toList());
-        return raw ? candidates : SRSSupport.choose(candidates, arity, sample -> probe(sample, from, where));
+        return raw ? candidates : SRSProSupport.choose(candidates, arity, sample -> probe(sample, from, where));
     }
 
     /**
@@ -879,7 +883,7 @@ public abstract class SRSCore<G extends SQLGlobalState<?, ?>> implements TestOra
         return e;
     }
 
-    /** p itself or a level-K rewrite of it (P5, P6, P13, P15), used where a rule writes p a second time (C2). */
+    /** p itself or a level-K rewrite of it (P5, P6, P13, P15), used where a rule writes p a second time (Proposition 3(1)). */
     protected static String alt(String p) {
         switch (pick(10)) {
         case 0: return and(p, p);
@@ -944,31 +948,133 @@ public abstract class SRSCore<G extends SQLGlobalState<?, ?>> implements TestOra
     protected void relate(String ids, Form form, List<Column> out, List<String> left, List<String> right) throws SQLException {
         this.ids = ids;
         verify(form == Form.INTERSECT ? Check.INTERSECTION : form == Form.DISJOINT ? Check.DISJOINT : Check.BAG, "SYNTHESIS", left, right);
+        if (form != Form.DISJOINT && chance(25) && refine(form, out, left, right)) {
+            return;
+        }
         if (Randomly.getBoolean()) {
             propagate(form, out, left, right);
         }
     }
 
     /**
-     * Propagation (Section 4.2): extends every query of the family by the same shared operations, in execution order,
-     * and checks the relation that the transfer table yields.
-     * join with Z, WHERE, SELECT list: kept by every form (the SELECT list only by equivalence and union)
+     * Refinement (Proposition 3(2)): applies a rule whose fragments filter each row on its own (P27, P28 or P30) to the
+     * fragments of the rule just checked, so that each part of one rule splits by the parts of the other, checks the
+     * relation over the pairs of parts and, for every second family, propagates it. With W the UNION ALL of either side:
+     * EQUAL or UNION with P27/P28: σ_b1(W) INTERSECT ALL σ_b2(R) = σ_{b1∧b2}(R) for any query R of the family
+     *   (e.g., P28 refines J15 into σ_{a>=v}(X) ∩ σ_{a<=v}(X ⋉ Y) = σ_{a=v}(X ⋉ Y))
+     * INTERSECT (L = R0 ∩ R1) with P27/P28: σ_{b1∧b2}(L) = σ_b1(R0) INTERSECT ALL σ_b2(R1)
+     * EQUAL or UNION with P30: some queries of the family split into their parts WHERE p, WHERE NOT (p), WHERE (p) IS UNKNOWN
+     * The filters read the output columns, so they apply to every rule alike. The intersections need faithful columns,
+     * as a bag intersection matches rows by their reported values. Returns false if no filter can read the output.
+     */
+    private boolean refine(Form form, List<Column> out, List<String> left, List<String> right) throws SQLException {
+        List<Column> known = out.stream().filter(c -> c != null && !c.lossy).collect(Collectors.toList());
+        if (known.isEmpty()) {
+            return false;
+        }
+        String base = this.ids;
+        boolean intersect = faithful(out) && (form == Form.INTERSECT || Randomly.getBoolean());
+        if (form == Form.INTERSECT && !intersect) {
+            return false;
+        }
+        Form refined;
+        List<String> l;
+        List<String> r;
+        if (intersect) {
+            String[] b;
+            if (Randomly.getBoolean()) {
+                String[] o = comparison(known);
+                b = new String[] { o[0] + " >= " + o[1], o[0] + " <= " + o[1], o[0] + " = " + o[1] };
+                this.ids = base + "*P28";
+            } else {
+                String p = predicate(known);
+                String q = predicate(known);
+                b = new String[] { p, q, and(p, q) };
+                this.ids = base + "*P27";
+            }
+            if (Randomly.getBoolean()) {
+                b = new String[] { b[1], b[0], b[2] };
+            }
+            if (form == Form.INTERSECT) {
+                l = list(where(left.get(0), b[2], out));
+                r = list(where(right.get(0), b[0], out), where(right.get(1), b[1], out));
+            } else {
+                // R is a sub-bag of the UNION ALL W of either side; W is taken from the side that R is not on, if it can be
+                boolean fromLeft = Randomly.getBoolean();
+                String part = Randomly.fromList(fromLeft ? left : right);
+                List<String> whole = fromLeft ? right : left;
+                String w = whole.size() == 1 ? whole.get(0) : unionAll(whole);
+                l = list(where(part, b[2], out));
+                r = Randomly.getBoolean() ? list(where(w, b[0], out), where(part, b[1], out)) : list(where(part, b[1], out), where(w, b[0], out));
+            }
+            refined = Form.INTERSECT;
+            this.closed = true;
+        } else {
+            String p = predicate(known);
+            String[] parts = { p, not(p), is(p, "UNKNOWN") };
+            int forced = pick(left.size() + right.size());
+            l = split(left, parts, out, forced);
+            r = split(right, parts, out, forced - left.size());
+            refined = Form.UNION;
+            this.ids = base + "*P30";
+        }
+        verify(refined == Form.INTERSECT ? Check.INTERSECTION : Check.BAG, "REFINE", l, r);
+        if (Randomly.getBoolean()) {
+            propagate(refined, out, l, r);
+        }
+        return true;
+    }
+
+    /** The queries with each one either kept or replaced by its filtered parts; the query at index forced is always split. */
+    private List<String> split(List<String> queries, String[] parts, List<Column> out, int forced) {
+        List<String> result = new ArrayList<>();
+        for (int i = 0; i < queries.size(); ++i) {
+            if (i == forced || Randomly.getBoolean()) {
+                for (String part : parts) {
+                    result.add(where(queries.get(i), part, out));
+                }
+            } else {
+                result.add(queries.get(i));
+            }
+        }
+        return result;
+    }
+
+    /** The query filtered on its output by a predicate written over the source columns given by out. */
+    private String where(String query, String p, List<Column> out) {
+        return "SELECT t.* FROM (" + query + ") t WHERE " + onOutput(p, out, "t");
+    }
+
+    /**
+     * Propagation (Section III-C): extends every query of the family by the same shared operations, in execution
+     * order, and checks the relation that Proposition 4 and the propagation table of the paper yield.
+     * join with Z, WHERE, SELECT list: kept by every form (the SELECT list only by equivalence and union); each side
+     *   may write the WHERE predicate in its own equivalent form (Proposition 3(1))
      * DISTINCT: kept; a union becomes a set union
-     * GROUP BY + COUNT/MIN/MAX/SUM: kept by equivalence; a union holds per key (counts add, MIN and MAX combine)
-     * HAVING: on keys kept; on aggregate values a union is first reconstructed (SUM over the grouped branches)
+     * GROUP BY + COUNT/MIN/MAX/SUM: kept by equivalence; a union holds per key (counts and sums add, MIN and MAX combine)
+     * global COUNT/MIN/MAX/SUM: as GROUP BY with no key
+     * HAVING on any aggregate value, expressions over aggregate values: kept by equivalence; a union is first
+     *   reconstructed, or its HAVING compares the values combined per key
      * ORDER BY + LIMIT: kept by equivalence as a sequence; union and intersection are first reconstructed
-     * A disjoint pair keeps any restriction, and each side may receive its own (C3); aggregation ends it.
+     * A disjoint pair keeps any restriction, and each side may receive its own (Proposition 3(3)); aggregation ends it.
+     * An equivalence that the last operation leaves between single queries may start up to two further rounds, which
+     * group, remove duplicates or order (the output of an operation has no column types for WHERE or joins).
      */
     protected void propagate(Form form, List<Column> synthesized, List<String> left, List<String> right) throws SQLException {
-        StringBuilder path = new StringBuilder("CHAIN");
+        propagate(form, synthesized, left, right, "CHAIN", 0);
+    }
+
+    private void propagate(Form form, List<Column> synthesized, List<String> left, List<String> right, String prefix, int round) throws SQLException {
+        StringBuilder path = new StringBuilder(prefix);
         String[] block = { "SELECT s.* FROM (", ") s" };
+        String[] where = new String[2];
         String family = String.join(" ", left) + " " + String.join(" ", right);
         if (!chain(family, synthesized)) {
             return;
         }
-        List<Column> rows = rowLevel(form, synthesized, block, path, semiJoinStep(family));
-        List<String> l = left.stream().map(query -> block[0] + query + block[1]).collect(Collectors.toList());
-        List<String> r = right.stream().map(query -> block[0] + query + block[1]).collect(Collectors.toList());
+        List<Column> rows = round == 0 ? rowLevel(form, synthesized, block, where, path, semiJoinStep(family)) : synthesized;
+        List<String> l = left.stream().map(query -> fill(block[0] + query + block[1], where[0])).collect(Collectors.toList());
+        List<String> r = right.stream().map(query -> fill(block[0] + query + block[1], where[1])).collect(Collectors.toList());
         int width = rows.size();
         if (form == Form.DISJOINT) {
             String a = restrict(l.get(0), rows);
@@ -980,8 +1086,11 @@ public abstract class SRSCore<G extends SQLGlobalState<?, ?>> implements TestOra
             }
             return;
         }
-        int operation = pick(6);
-        boolean reconstruct = form == Form.UNION && (operation >= 4 || Randomly.getBoolean()) || form == Form.INTERSECT && this.closed && operation >= 2 && reconstructIntersection(rows);
+        int operation = round == 0 ? pick(6) : 1 + pick(5);
+        // an expression over aggregate values needs single queries, so a union that receives one is reconstructed first
+        boolean expression = (operation == 2 || operation == 3) && chance(25);
+        boolean reconstruct = form == Form.UNION && (operation >= 4 || expression || Randomly.getBoolean())
+                || form == Form.INTERSECT && this.closed && operation >= 2 && reconstructIntersection(rows);
         if (form == Form.INTERSECT && operation == 1 && this.closed && Randomly.getBoolean()) {
             verify(Check.BAG, path + ">DISTINCT>INTERSECT", list(distinct(l.get(0), rows)), list(keyed(setOp(r.get(0), "INTERSECT", r.get(1)), rows)));
             return;
@@ -994,75 +1103,172 @@ public abstract class SRSCore<G extends SQLGlobalState<?, ?>> implements TestOra
             path.append(">RECONSTRUCT");
         }
         boolean single = form == Form.EQUAL;
+        expression &= single;
         Check check = form == Form.INTERSECT ? Check.INTERSECTION : Check.BAG;
         if (form == Form.INTERSECT) {
             operation %= 2;
         }
+        // the single queries that the last operation leaves, and their output, for a further round
+        String nextLeft = null;
+        String nextRight = null;
+        List<Column> next = null;
         if (operation == 0) {
             verify(check, path.toString(), l, r);
         } else if (operation == 1) {
-            verify(form == Form.UNION ? Check.SET : check, path + ">DISTINCT", distinct(l, out), distinct(r, out));
+            List<String> dl = distinct(l, out);
+            List<String> dr = distinct(r, out);
+            verify(form == Form.UNION ? Check.SET : check, path + ">DISTINCT", dl, dr);
+            if (single) {
+                nextLeft = dl.get(0);
+                nextRight = dr.get(0);
+                next = keyless(out);
+            }
         } else if (operation == 2) {
             List<Integer> keys = Randomly.nonEmptySubset(IntStream.range(0, width).boxed().collect(Collectors.toList()), 1 + pick(Math.min(width, 2)));
             List<Integer> values = IntStream.range(0, width).filter(i -> !keys.contains(i) && out.get(i) != null && !out.get(i).lossy && isNumeric(out.get(i))).boxed().collect(Collectors.toList());
             int value = values.isEmpty() || Randomly.getBoolean() ? -1 : Randomly.fromList(values);
-            String kinds = value < 0 ? "+" : isInteger(out.get(value)) ? "+<>+" : "+<>";
+            Column valued = value < 0 ? null : out.get(value);
+            String kinds = value < 0 ? "+" : isInteger(valued) ? "+<>+" : "+<>";
             List<Column> onlyKeys = IntStream.range(0, width).mapToObj(i -> keys.contains(i) && out.get(i) != null && !out.get(i).lossy ? out.get(i) : null).collect(Collectors.toList());
             List<Column> keyColumns = onlyKeys.stream().filter(c -> c != null).collect(Collectors.toList());
             int having = pick(3);
             String onKeys = having == 1 && !keyColumns.isEmpty() ? " HAVING " + onOutput(tree(keyColumns, 1, true), onlyKeys, "s") : "";
-            String onCount = having == 2 ? " " + Randomly.fromOptions(">", ">=", "=", "<=") + " " + pick(3) : null;
+            // HAVING on one aggregate value (COUNT(*), MIN, MAX or SUM): written directly on a single query and on the
+            // values combined per key over several ones
+            int target = having == 2 ? pick(kinds.length()) : -1;
+            String test = target < 0 ? null : " " + Randomly.fromOptions(">", ">=", "=", "<=") + " " + (target == 0 ? String.valueOf(pick(3)) : bound(valued));
+            String direct = test == null ? "" : " HAVING " + (target == 0 ? "COUNT(*)" : AGGREGATES[target] + "(s.f" + value + ")") + test;
+            String extra = expression ? aggregateExpression(valued, value < 0 ? pick(width) : value) : null;
             List<String> gl = new ArrayList<>();
             List<String> gr = new ArrayList<>();
             for (String query : l) {
-                gl.add(grouped(query, out, keys, value, onKeys + (onCount != null && l.size() == 1 ? " HAVING COUNT(*)" + onCount : "")));
+                gl.add(grouped(query, out, keys, value, onKeys + (l.size() == 1 ? direct : ""), extra));
             }
             for (String query : r) {
-                gr.add(grouped(query, out, keys, value, onKeys + (onCount != null && r.size() == 1 ? " HAVING COUNT(*)" + onCount : "")));
+                gr.add(grouped(query, out, keys, value, onKeys + (r.size() == 1 ? direct : ""), extra));
             }
-            path.append(">GROUP").append(having == 0 ? "" : ">HAVING");
-            if (single || onCount != null) {
+            path.append(">GROUP").append(having == 0 ? "" : ">HAVING").append(extra == null ? "" : ">EXPR");
+            if (single || test != null) {
                 String limit = Randomly.getBoolean() ? null : " LIMIT " + (1 + pick(10));
-                String ql = regroup(gl, keys.size(), kinds, onCount);
-                String qr = regroup(gr, keys.size(), kinds, onCount);
-                int columns = keys.size() + kinds.length();
+                String ql = regroup(gl, keys.size(), kinds, target, test);
+                String qr = regroup(gr, keys.size(), kinds, target, test);
+                int columns = keys.size() + kinds.length() + (extra == null ? 0 : 1);
                 if (limit == null) {
                     verify(Check.BAG, path.toString(), list(ql), list(qr));
                 } else {
-                    verify(Check.SEQUENCE, path + ">ORDER>LIMIT", list(ordered(ql, columns, limit)), list(ordered(qr, columns, limit)));
+                    ql = ordered(ql, columns, limit);
+                    qr = ordered(qr, columns, limit);
+                    verify(Check.SEQUENCE, path + ">ORDER>LIMIT", list(ql), list(qr));
+                }
+                if (single) {
+                    nextLeft = ql;
+                    nextRight = qr;
+                    next = concat(keyless(keys.stream().map(out::get).collect(Collectors.toList())), Collections.nCopies(columns - keys.size(), (Column) null));
                 }
             } else {
                 verifyValues(path.toString(), gl, gr, keys.size(), kinds);
             }
         } else if (operation == 3) {
             int column = pick(width);
-            boolean numeric = out.get(column) != null && isNumeric(out.get(column));
-            String aggregate = "SELECT COUNT(*) AS f0, COUNT(s.f" + column + ") AS f1" + (numeric ? ", MIN(s.f" + column + ") AS f2, MAX(s.f" + column + ") AS f3" : "");
-            String suffix = ") s" + (single && Randomly.getBoolean() ? " HAVING COUNT(*) " + Randomly.fromOptions(">", ">=", "=", "<=") + " " + pick(3) : "");
-            String distinctCount = single && countDistinctStep() ? ", COUNT(DISTINCT s.f" + column + ") AS f4" : "";
-            List<String> al = l.stream().map(query -> aggregate + distinctCount + " FROM (" + query + suffix).collect(Collectors.toList());
-            List<String> ar = r.stream().map(query -> aggregate + distinctCount + " FROM (" + query + suffix).collect(Collectors.toList());
-            path.append(">AGGREGATE");
+            Column aggregated = out.get(column);
+            boolean numeric = aggregated != null && isNumeric(aggregated);
+            boolean integer = isInteger(aggregated);
+            String s = "s.f" + column;
+            List<String> select = list("COUNT(*)", "COUNT(" + s + ")");
+            if (numeric) {
+                select.add("MIN(" + s + ")");
+                select.add("MAX(" + s + ")");
+            }
+            if (integer) {
+                select.add("SUM(" + s + ")");
+            }
+            String kinds = "++" + (numeric ? "<>" : "") + (integer ? "+" : "");
+            if (single && countDistinctStep()) {
+                select.add("COUNT(DISTINCT " + s + ")");
+            }
+            if (expression) {
+                select.add(aggregateExpression(aggregated, column));
+            }
+            String aggregate = "SELECT " + IntStream.range(0, select.size()).mapToObj(i -> select.get(i) + " AS f" + i).collect(Collectors.joining(", "));
+            String suffix = ") s" + (single && Randomly.getBoolean() ? " HAVING " + aggregateTest(aggregated, column) : "");
+            List<String> al = l.stream().map(query -> aggregate + " FROM (" + query + suffix).collect(Collectors.toList());
+            List<String> ar = r.stream().map(query -> aggregate + " FROM (" + query + suffix).collect(Collectors.toList());
+            path.append(">AGGREGATE").append(expression ? ">EXPR" : "");
             if (single) {
                 verify(Check.BAG, path.toString(), al, ar);
+                nextLeft = al.get(0);
+                nextRight = ar.get(0);
+                next = Collections.nCopies(select.size(), (Column) null);
             } else {
-                verifyValues(path.toString(), al, ar, 0, numeric ? "++<>" : "++");
+                verifyValues(path.toString(), al, ar, 0, kinds);
             }
         } else {
             String limit = " LIMIT " + (1 + pick(10)) + (Randomly.getBoolean() ? "" : " OFFSET " + pick(3));
-            String ql = operation == 4 ? l.get(0) : distinct(l.get(0), out);
-            String qr = operation == 4 ? r.get(0) : distinct(r.get(0), out);
-            verify(Check.SEQUENCE, path + (operation == 4 ? "" : ">DISTINCT") + ">ORDER>LIMIT", list(ordered(ql, width, limit)), list(ordered(qr, width, limit)));
+            String ql = ordered(operation == 4 ? l.get(0) : distinct(l.get(0), out), width, limit);
+            String qr = ordered(operation == 4 ? r.get(0) : distinct(r.get(0), out), width, limit);
+            verify(Check.SEQUENCE, path + (operation == 4 ? "" : ">DISTINCT") + ">ORDER>LIMIT", list(ql), list(qr));
+            nextLeft = ql;
+            nextRight = qr;
+            next = operation == 4 ? out : keyless(out);
         }
+        if (nextLeft != null && round < 2 && chance(25)) {
+            propagate(Form.EQUAL, next, list(nextLeft), list(nextRight), path + ">CHAIN", round + 1);
+        }
+    }
+
+    private static final String[] AGGREGATES = { "COUNT", "MIN", "MAX", "SUM" };
+
+    /** A constant for a comparison with an aggregate value of the column: a literal of its type, or 0. */
+    private String bound(Column column) {
+        return Randomly.getBoolean() ? literal(column, true) : "0";
+    }
+
+    /**
+     * An expression over the aggregate values of s.f&lt;index&gt;, for the SELECT list of the aggregate; MIN, MAX and
+     * SUM only when the column is known to be numeric (SUM only over integers, which add exactly). There is no
+     * division and no sign-sensitive function: MIN and MAX of a floating column may be 0.0 on one side and -0.0 on
+     * the other.
+     */
+    private String aggregateExpression(Column column, int index) {
+        String s = "s.f" + index;
+        List<String> options = list("COUNT(*) = 0", "COUNT(" + s + ") < COUNT(*)", "MIN(" + s + ") IS NULL");
+        if (column != null && isNumeric(column)) {
+            options.add("MAX(" + s + ") >= " + bound(column));
+        }
+        if (isInteger(column)) {
+            options.add("SUM(" + s + ") > " + bound(column));
+            options.add("CASE WHEN SUM(" + s + ") > " + bound(column) + " THEN 1 ELSE 0 END");
+            options.add("COALESCE(SUM(" + s + "), 0) + " + bound(column));
+        }
+        return Randomly.fromList(options);
+    }
+
+    /** A HAVING test of one aggregate value of s.f&lt;index&gt; (COUNT(*), COUNT, MIN, MAX or SUM) against a constant. */
+    private String aggregateTest(Column column, int index) {
+        String s = "s.f" + index;
+        String operator = " " + Randomly.fromOptions(">", ">=", "=", "<=") + " ";
+        List<String> options = list("COUNT(*)" + operator + pick(3), "COUNT(" + s + ")" + operator + pick(3));
+        if (column != null && isNumeric(column)) {
+            options.add(Randomly.fromOptions("MIN", "MAX") + "(" + s + ")" + operator + bound(column));
+        }
+        if (isInteger(column)) {
+            options.add("SUM(" + s + ")" + operator + bound(column));
+        }
+        return Randomly.fromList(options);
+    }
+
+    private static String fill(String query, String predicate) {
+        return predicate == null ? query : query.replace(HOLE, predicate);
     }
 
     /**
      * The row-level steps of a chain, which every form keeps: a join with the common input Z (inner, left, EXISTS or
      * NOT EXISTS, the queries on the preserved side), a WHERE filter, and a SELECT list that keeps some columns.
      * block receives the text before and after each query; the result describes the new output columns. semi allows
-     * the EXISTS forms.
+     * the EXISTS forms. The WHERE predicate stands in block as HOLE, and where receives its form for the left and for
+     * the right queries: p and alt(p), or the two halves of an equivalent() pair.
      */
-    private List<Column> rowLevel(Form form, List<Column> out, String[] block, StringBuilder path, boolean semi) {
+    private List<Column> rowLevel(Form form, List<Column> out, String[] block, String[] where, StringBuilder path, boolean semi) throws SQLException {
         List<Column> known = out.stream().filter(c -> c != null && !c.lossy).collect(Collectors.toList());
         int width = out.size();
         if (!known.isEmpty() && known.stream().noneMatch(c -> c.table == this.extra) && chance(25)) {
@@ -1078,7 +1284,10 @@ public abstract class SRSCore<G extends SQLGlobalState<?, ?>> implements TestOra
             path.append(">JOIN");
         }
         if (!known.isEmpty() && Randomly.getBoolean()) {
-            block[1] += (block[1].contains(" WHERE ") ? " AND (" : " WHERE (") + onOutput(predicate(known), out, "s") + ")";
+            String[] forms = equivalentForms(known);
+            block[1] += (block[1].contains(" WHERE ") ? " AND (" : " WHERE (") + HOLE + ")";
+            where[0] = onOutput(forms[0], out, "s");
+            where[1] = onOutput(forms[1], out, "s");
             path.append(">WHERE");
         }
         if ((form == Form.EQUAL || form == Form.UNION) && chance(25)) {
@@ -1091,7 +1300,19 @@ public abstract class SRSCore<G extends SQLGlobalState<?, ?>> implements TestOra
         return out;
     }
 
-    /** A further restriction of one side of a disjoint pair (C3): its own filter, DISTINCT or LIMIT. */
+    /** A predicate and an equivalent form of it, in either order: p and alt(p), or the two halves of an equivalent() pair. */
+    private String[] equivalentForms(List<Column> scope) throws SQLException {
+        String[] pair;
+        if (Randomly.getBoolean()) {
+            String p = predicate(scope);
+            pair = new String[] { p, alt(p) };
+        } else {
+            pair = equivalent(scope, null, true);
+        }
+        return Randomly.getBoolean() ? new String[] { pair[0], pair[1] } : new String[] { pair[1], pair[0] };
+    }
+
+    /** A further restriction of one side of a disjoint pair (Proposition 3(3)): its own filter, DISTINCT or LIMIT. */
     private String restrict(String query, List<Column> out) {
         List<Column> known = out.stream().filter(c -> c != null && !c.lossy).collect(Collectors.toList());
         int kind = pick(4);
@@ -1110,26 +1331,41 @@ public abstract class SRSCore<G extends SQLGlobalState<?, ?>> implements TestOra
         return queries.stream().map(query -> distinct(query, out)).collect(Collectors.toList());
     }
 
-    /** GROUP BY the key columns with COUNT(*) and, for a numeric value column, MIN, MAX and (integers only) SUM; keys are reported modulo ≡. */
-    private String grouped(String query, List<Column> out, List<Integer> keys, int value, String having) {
+    /**
+     * GROUP BY the key columns with COUNT(*) and, for a numeric value column, MIN, MAX and (integers only) SUM, then
+     * the expression over aggregate values, if any; keys are reported modulo ≡.
+     */
+    private String grouped(String query, List<Column> out, List<Integer> keys, int value, String having, String expression) {
         int n = keys.size();
         String select = IntStream.range(0, n).mapToObj(i -> "s.f" + keys.get(i) + " AS f" + i).collect(Collectors.joining(", "));
         String aggregates = ", COUNT(*) AS f" + n + (value < 0 ? "" : ", MIN(s.f" + value + ") AS f" + (n + 1) + ", MAX(s.f" + value + ") AS f" + (n + 2)
                 + (isInteger(out.get(value)) ? ", SUM(s.f" + value + ") AS f" + (n + 3) : ""));
         List<Column> shape = keys.stream().map(out::get).collect(Collectors.toList());
         shape.addAll(Collections.nCopies(value < 0 ? 1 : isInteger(out.get(value)) ? 4 : 3, (Column) null));
+        if (expression != null) {
+            aggregates += ", " + expression + " AS f" + shape.size();
+            shape.add(null);
+        }
         return keyed("SELECT " + select + aggregates + " FROM (" + query + ") s GROUP BY " + keys.stream().map(i -> "s.f" + i).collect(Collectors.joining(", ")) + having, shape);
     }
 
-    /** Aggregate-level reconstruction (Section 4.3): adds up the grouped branches per key, then filters on the combined count. */
-    private String regroup(List<String> grouped, int keys, String kinds, String having) {
+    /**
+     * Combines the grouped queries of one side (Section III-C): adds up counts and sums and takes MIN and MAX per key
+     * over their UNION ALL, then filters on the combined value number target by test, if any.
+     */
+    private String regroup(List<String> grouped, int keys, String kinds, int target, String test) {
         if (grouped.size() == 1) {
             return grouped.get(0);
         }
         String names = names("u", keys);
-        String values = IntStream.range(0, kinds.length()).mapToObj(i -> (kinds.charAt(i) == '+' ? "SUM" : kinds.charAt(i) == '<' ? "MIN" : "MAX") + "(u.f" + (keys + i) + ") AS f" + (keys + i))
-                .collect(Collectors.joining(", "));
-        return "SELECT " + names + ", " + values + " FROM (" + unionAll(grouped) + ") u GROUP BY " + names + (having == null ? "" : " HAVING SUM(u.f" + keys + ")" + having);
+        String values = IntStream.range(0, kinds.length()).mapToObj(i -> combiner(kinds.charAt(i)) + "(u.f" + (keys + i) + ") AS f" + (keys + i)).collect(Collectors.joining(", "));
+        return "SELECT " + names + ", " + values + " FROM (" + unionAll(grouped) + ") u GROUP BY " + names
+                + (test == null ? "" : " HAVING " + combiner(kinds.charAt(target)) + "(u.f" + (keys + target) + ")" + test);
+    }
+
+    /** The aggregate that combines values of one kind over several results: '+' SUM, '&lt;' MIN, '&gt;' MAX. */
+    private static String combiner(char kind) {
+        return kind == '+' ? "SUM" : kind == '<' ? "MIN" : "MAX";
     }
 
     /** ORDER BY all columns (and the DBMS's tiebreak), so that ties occur only between identical rows, then the limit. */
@@ -1139,19 +1375,19 @@ public abstract class SRSCore<G extends SQLGlobalState<?, ?>> implements TestOra
 
     // ------------------------------------------------------------------------------------------ Results checking
 
-    /** Results checking (Section 5) on the rows that the queries of the two sides return. */
+    /** Results checking (Section III-D) on the rows that the queries of the two sides return. */
     protected void verify(Check check, String stage, List<String> left, List<String> right) throws SQLException {
         List<List<List<String>>> l = run(stage + ":L", left);
         List<List<List<String>>> r = run(stage + ":R", right);
         try {
-            SRSSupport.verify(check, l, r, label(stage + ":L", shown(left)), label(stage + ":R", shown(right)), this.state);
+            SRSProSupport.verify(check, l, r, label(stage + ":L", shown(left)), label(stage + ":R", shown(right)), this.state);
         } catch (AssertionError difference) {
             mismatch(check, left, right, l, r, difference);
         }
     }
 
     protected void verifyValues(String stage, List<String> left, List<String> right, int keys, String kinds) throws SQLException {
-        SRSSupport.verifyValues(run(stage + ":L", left), run(stage + ":R", right), keys, kinds, label(stage + ":L", shown(left)), label(stage + ":R", shown(right)), this.state);
+        SRSProSupport.verifyValues(run(stage + ":L", left), run(stage + ":R", right), keys, kinds, label(stage + ":L", shown(left)), label(stage + ":R", shown(right)), this.state);
     }
 
     /** The queries as executed (with the hint or switch the DBMS added), for the report. */
@@ -1160,11 +1396,11 @@ public abstract class SRSCore<G extends SQLGlobalState<?, ?>> implements TestOra
     }
 
     private List<List<List<String>>> run(String role, List<String> queries) throws SQLException {
-        return SRSSupport.run(role, queries, this::execute);
+        return SRSProSupport.run(role, queries, this::execute);
     }
 
     protected String label(String role, String query) {
-        return "/* SRS rule=" + this.rule + " ids=" + this.ids + " role=" + role + " */ " + query;
+        return "/* SRSPro rule=" + this.rule + " ids=" + this.ids + " role=" + role + " */ " + query;
     }
 
     // ---------------------------------------------------------------------------------------------- SQL helpers
@@ -1224,7 +1460,7 @@ public abstract class SRSCore<G extends SQLGlobalState<?, ?>> implements TestOra
 
     /** A column of X and a column of Y as join keys: of one type if there are such pairs, else comparable ones, else (if any) any two. */
     protected Column[] keyPair(boolean any) {
-        return SRSSupport.keyPair(this.left.columns, this.right.columns, this::compatible, any);
+        return SRSProSupport.keyPair(this.left.columns, this.right.columns, this::compatible, any);
     }
 
     protected String col(Column column) {
@@ -1244,7 +1480,7 @@ public abstract class SRSCore<G extends SQLGlobalState<?, ?>> implements TestOra
         return IntStream.range(0, width).mapToObj(i -> alias + ".f" + i).collect(Collectors.joining(", "));
     }
 
-    /** NULL padding with the exact types of the columns it stands for, so that a UNION ALL keeps their types (Lemma 1(a)). */
+    /** NULL padding with the exact types of the columns it stands for, so that a UNION ALL keeps their types (Proposition 2(a)). */
     protected String nulls(List<Column> columns, int offset) {
         return IntStream.range(0, columns.size()).mapToObj(i -> nullOf(columns.get(i)) + " AS f" + (offset + i)).collect(Collectors.joining(", "));
     }
@@ -1256,11 +1492,11 @@ public abstract class SRSCore<G extends SQLGlobalState<?, ?>> implements TestOra
 
     /** Rewrites a predicate over source columns to the columns alias.f0.. of a query with the given output. */
     protected String onOutput(String sql, List<Column> out, String alias) {
-        return SRSSupport.onOutput(sql, out, alias, this::col, quotes(), backslashEscapes());
+        return SRSProSupport.onOutput(sql, out, alias, this::col, quotes(), backslashEscapes());
     }
 
     protected String rebind(String sql, String target, String replacement) {
-        return SRSSupport.rebind(sql, target, replacement, quotes(), backslashEscapes());
+        return SRSProSupport.rebind(sql, target, replacement, quotes(), backslashEscapes());
     }
 
     protected static String setOp(String first, String operator, String second) {

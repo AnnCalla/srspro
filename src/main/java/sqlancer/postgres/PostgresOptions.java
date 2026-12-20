@@ -11,7 +11,7 @@ import java.util.Arrays;
 import java.util.List;
 import sqlancer.DBMSSpecificOptions;
 import sqlancer.OracleFactory;
-import sqlancer.common.gen.SRSDataValues;
+import sqlancer.common.gen.SRSProDataValues;
 import sqlancer.common.oracle.CompositeTestOracle;
 import sqlancer.common.oracle.TestOracle;
 import sqlancer.postgres.PostgresGlobalState;
@@ -19,7 +19,7 @@ import sqlancer.postgres.oracle.PostgresCERTOracle;
 import sqlancer.postgres.oracle.PostgresFuzzer;
 import sqlancer.postgres.oracle.PostgresNoRECOracle;
 import sqlancer.postgres.oracle.PostgresPivotedQuerySynthesisOracle;
-import sqlancer.postgres.oracle.PostgresSRSOracle;
+import sqlancer.postgres.oracle.PostgresSRSProOracle;
 import sqlancer.postgres.oracle.tlp.PostgresTLPAggregateOracle;
 import sqlancer.postgres.oracle.tlp.PostgresTLPHavingOracle;
 import sqlancer.postgres.oracle.tlp.PostgresTLPWhereOracle;
@@ -39,9 +39,9 @@ implements DBMSSpecificOptions<PostgresOptions.PostgresOracleFactory> {
     public String connectionURL = String.format("postgresql://%s:%d/test", "localhost", 5432);
     @Parameter(names={"--extensions"}, description="Specifies a comma-separated list of extension names to be created in each test database", arity=1)
     public String extensions = "";
-    @Parameter(names={"--srs-rule"}, description="Force a PostgreSQL SRS rule ID from 1 to 30; -1 selects randomly")
+    @Parameter(names={"--srs-rule"}, description="Force a PostgreSQL SRSPro rule ID (1-25, or 28, which is outside the 89 synthesis rules); -1 selects randomly")
     private int srsRule = -1;
-    @Parameter(names={"--srs-data-pool-probability"}, description="Percentage (0..100) of SRS inserted values drawn from a shared small domain; 0 keeps the original generator")
+    @Parameter(names={"--srs-data-pool-probability"}, description="Percentage (0..100) of SRSPro inserted values drawn from a shared small domain; 0 keeps the original generator")
     private int srsDataPoolProbability = 30;
     @Parameter(names={"--srs-recursive-predicate-probability"})
     private int srsRecursivePredicateProbability = 20;
@@ -51,17 +51,17 @@ implements DBMSSpecificOptions<PostgresOptions.PostgresOracleFactory> {
     private int srsObservedLiteralProbability = 60;
     @Parameter(names={"--srs-predicate-probe-timeout-seconds"})
     private int srsPredicateProbeTimeoutSeconds = 1;
-    @Parameter(names={"--srs-max-result-rows"}, description="Skip an SRS check when one of its queries returns more rows than this; bounds client memory")
+    @Parameter(names={"--srs-max-result-rows"}, description="Skip an SRSPro check when one of its queries returns more rows than this; bounds client memory")
     private int srsMaxResultRows = 100000;
-    @Parameter(names={"--srs-max-input-rows"}, description="Largest table or view (in rows) that SRS selects as a join input")
+    @Parameter(names={"--srs-max-input-rows"}, description="Largest table or view (in rows) that SRSPro selects as a join input")
     private int srsMaxInputRows = 2000;
     @Parameter(names={"--socket-timeout-seconds"}, description="JDBC socket read timeout; a silent server then fails the statement instead of blocking the thread forever (0 disables)")
     private int socketTimeoutSeconds = 300;
-    @Parameter(names={"--srs-statistics"}, description="Print cumulative SRS coverage statistics", arity=1)
+    @Parameter(names={"--srs-statistics"}, description="Print cumulative SRSPro coverage statistics", arity=1)
     private boolean srsStatistics;
 
     public int getSRSDataPoolProbability() {
-        return SRSDataValues.validateProbability(this.srsDataPoolProbability);
+        return SRSProDataValues.validateProbability(this.srsDataPoolProbability);
     }
 
     public int getSRSRecursivePredicateProbability() {
@@ -104,7 +104,7 @@ implements DBMSSpecificOptions<PostgresOptions.PostgresOracleFactory> {
         return this.socketTimeoutSeconds;
     }
 
-    public boolean getSRSStatistics() {
+    public boolean getSRSProStatistics() {
         return this.srsStatistics;
     }
 
@@ -192,7 +192,7 @@ implements DBMSSpecificOptions<PostgresOptions.PostgresOracleFactory> {
 
             @Override
             public TestOracle<PostgresGlobalState> create(PostgresGlobalState globalState) throws SQLException {
-                return new PostgresSRSOracle(globalState);
+                return new PostgresSRSProOracle(globalState);
             }
 
             @Override

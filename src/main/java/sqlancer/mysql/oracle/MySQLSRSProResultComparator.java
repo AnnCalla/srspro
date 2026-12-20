@@ -20,14 +20,14 @@ import java.util.concurrent.atomic.AtomicLong;
 import sqlancer.SQLConnection;
 import sqlancer.mysql.MySQLGlobalState;
 
-final class MySQLSRSResultComparator {
+final class MySQLSRSProResultComparator {
     private static final AtomicLong TEMPORARY_TABLE_ID = new AtomicLong();
 
-    private MySQLSRSResultComparator() {
+    private MySQLSRSProResultComparator() {
     }
 
     static boolean isRepresentativeCandidate(String leftQuery, String rightQuery) {
-        String sql = MySQLSRSResultComparator.stripSqlLiterals(leftQuery + "\n" + rightQuery).toUpperCase(Locale.ROOT);
+        String sql = MySQLSRSProResultComparator.stripSqlLiterals(leftQuery + "\n" + rightQuery).toUpperCase(Locale.ROOT);
         if (sql.matches("(?s).*\\bBINARY\\b.*") || sql.matches("(?s).*\\bCOLLATE\\b.*(?:_BIN|_CS|BINARY).*") || sql.matches("(?s).*\\b(HEX|UNHEX|OCTET_LENGTH|LENGTH|ASCII|ORD)\\s*\\(.*")) {
             return false;
         }
@@ -35,7 +35,7 @@ final class MySQLSRSResultComparator {
     }
 
     static boolean containsUnionAll(String leftQuery, String rightQuery) {
-        return MySQLSRSResultComparator.stripSqlLiterals(leftQuery + "\n" + rightQuery).toUpperCase(Locale.ROOT).matches("(?s).*\\bUNION\\s+ALL\\b.*");
+        return MySQLSRSProResultComparator.stripSqlLiterals(leftQuery + "\n" + rightQuery).toUpperCase(Locale.ROOT).matches("(?s).*\\bUNION\\s+ALL\\b.*");
     }
 
     private static String stripSqlLiterals(String sql) {
@@ -104,7 +104,7 @@ final class MySQLSRSResultComparator {
             }
             ArrayList<ColumnMetadata> columns = new ArrayList<ColumnMetadata>();
             for (int i = 1; i <= metadata.getColumnCount(); ++i) {
-                columns.add(new ColumnMetadata(MySQLSRSResultComparator.typeFamily(metadata.getColumnType(i), metadata.getColumnTypeName(i)), fields[i - 1].getCollationIndex()));
+                columns.add(new ColumnMetadata(MySQLSRSProResultComparator.typeFamily(metadata.getColumnType(i), metadata.getColumnTypeName(i)), fields[i - 1].getCollationIndex()));
             }
             return new ResultMetadata(columns);
         }
@@ -114,7 +114,7 @@ final class MySQLSRSResultComparator {
     }
 
     static boolean frozenResultsEqualUnderMySQLCollation(List<List<String>> leftRaw, List<List<String>> rightRaw, ResultMetadata leftMetadata, ResultMetadata rightMetadata, Kind kind, MySQLGlobalState state) {
-        if (leftRaw == null || rightRaw == null || leftMetadata == null || rightMetadata == null || state == null || state.getConnection() == null || !MySQLSRSResultComparator.metadataMatchesRows(leftMetadata, leftRaw) || !MySQLSRSResultComparator.metadataMatchesRows(rightMetadata, rightRaw) || leftMetadata.columns.size() != rightMetadata.columns.size()) {
+        if (leftRaw == null || rightRaw == null || leftMetadata == null || rightMetadata == null || state == null || state.getConnection() == null || !MySQLSRSProResultComparator.metadataMatchesRows(leftMetadata, leftRaw) || !MySQLSRSProResultComparator.metadataMatchesRows(rightMetadata, rightRaw) || leftMetadata.columns.size() != rightMetadata.columns.size()) {
             return false;
         }
         HashMap<Integer, Collation> collations = new HashMap<Integer, Collation>();
@@ -125,7 +125,7 @@ final class MySQLSRSResultComparator {
             ColumnMetadata rightColumn = rightMetadata.columns.get(i);
             Collation collation = null;
             if ("MYSQL_TEXT".equals(leftColumn.typeFamily) && leftColumn.typeFamily.equals(rightColumn.typeFamily) && leftColumn.collationIndex > 0 && leftColumn.collationIndex == rightColumn.collationIndex) {
-                collation = MySQLSRSResultComparator.resolveCollation(leftColumn.collationIndex, collations, state);
+                collation = MySQLSRSProResultComparator.resolveCollation(leftColumn.collationIndex, collations, state);
                 if (collation == null) {
                     return false;
                 }
@@ -133,7 +133,7 @@ final class MySQLSRSResultComparator {
             }
             columns.add(new FrozenColumn(collation));
         }
-        return hasSemanticTextColumn && MySQLSRSResultComparator.compareFrozenTables(leftRaw, rightRaw, columns, kind, state);
+        return hasSemanticTextColumn && MySQLSRSProResultComparator.compareFrozenTables(leftRaw, rightRaw, columns, kind, state);
     }
 
     private static String typeFamily(int jdbcType, String typeName) {
@@ -190,12 +190,12 @@ final class MySQLSRSResultComparator {
     }
 
     private static void createFrozenTable(String table, List<FrozenColumn> columns, MySQLGlobalState state) throws SQLException {
-        StringBuilder definition = new StringBuilder("CREATE TEMPORARY TABLE ").append(MySQLSRSResultComparator.quote(table)).append(" (");
+        StringBuilder definition = new StringBuilder("CREATE TEMPORARY TABLE ").append(MySQLSRSProResultComparator.quote(table)).append(" (");
         for (int i = 0; i < columns.size(); ++i) {
             if (i != 0) {
                 definition.append(", ");
             }
-            definition.append(MySQLSRSResultComparator.column(i)).append(" ").append(columns.get(i).sqlType());
+            definition.append(MySQLSRSProResultComparator.column(i)).append(" ").append(columns.get(i).sqlType());
         }
         definition.append(") ENGINE=InnoDB");
         try (Statement statement = ((SQLConnection)state.getConnection()).createStatement();){
@@ -208,7 +208,7 @@ final class MySQLSRSResultComparator {
             return;
         }
         String placeholders = String.join((CharSequence)", ", Collections.nCopies(columns.size(), "?"));
-        String insert = "INSERT INTO " + MySQLSRSResultComparator.quote(table) + " VALUES (" + placeholders + ")";
+        String insert = "INSERT INTO " + MySQLSRSProResultComparator.quote(table) + " VALUES (" + placeholders + ")";
         try (PreparedStatement statement = (PreparedStatement)((SQLConnection)state.getConnection()).prepareStatement(insert);){
             for (List<String> row : rows) {
                 for (int i = 0; i < columns.size(); ++i) {
@@ -230,19 +230,19 @@ final class MySQLSRSResultComparator {
     }
 
     private static String distinctSource(String table, String columns) {
-        return "(SELECT DISTINCT " + columns + " FROM " + MySQLSRSResultComparator.quote(table) + ") AS " + MySQLSRSResultComparator.quote(table + "_distinct");
+        return "(SELECT DISTINCT " + columns + " FROM " + MySQLSRSProResultComparator.quote(table) + ") AS " + MySQLSRSProResultComparator.quote(table + "_distinct");
     }
 
     private static String columnList(int count) {
         ArrayList<String> columns = new ArrayList<String>();
         for (int i = 0; i < count; ++i) {
-            columns.add(MySQLSRSResultComparator.column(i));
+            columns.add(MySQLSRSProResultComparator.column(i));
         }
         return String.join((CharSequence)", ", columns);
     }
 
     private static String column(int index) {
-        return MySQLSRSResultComparator.quote("srs_c" + index);
+        return MySQLSRSProResultComparator.quote("srs_c" + index);
     }
 
     private static String quote(String identifier) {
@@ -251,7 +251,7 @@ final class MySQLSRSResultComparator {
 
     private static void dropFrozenTable(String table, MySQLGlobalState state) {
         try (Statement statement = ((SQLConnection)state.getConnection()).createStatement();){
-            statement.execute("DROP TEMPORARY TABLE IF EXISTS " + MySQLSRSResultComparator.quote(table));
+            statement.execute("DROP TEMPORARY TABLE IF EXISTS " + MySQLSRSProResultComparator.quote(table));
         }
         catch (RuntimeException | SQLException exception) {
             // empty catch block
@@ -269,7 +269,7 @@ final class MySQLSRSResultComparator {
             if (result.next()) {
                 String name = result.getString(1);
                 String characterSet = result.getString(2);
-                if (MySQLSRSResultComparator.isSafeIdentifier(name) && MySQLSRSResultComparator.isSafeIdentifier(characterSet) && !result.next()) {
+                if (MySQLSRSProResultComparator.isSafeIdentifier(name) && MySQLSRSProResultComparator.isSafeIdentifier(characterSet) && !result.next()) {
                     resolved = new Collation(name, characterSet);
                 }
             }

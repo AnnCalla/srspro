@@ -1,11 +1,11 @@
-package sqlancer.tidb.oracle;
+package sqlancer.mariadb.oracle;
 
-import sqlancer.common.oracle.SRSSupport.Form;
-import static sqlancer.common.oracle.SRSSupport.concat;
-import static sqlancer.common.oracle.SRSSupport.chance;
-import static sqlancer.common.oracle.SRSSupport.list;
-import static sqlancer.common.oracle.SRSSupport.not;
-import static sqlancer.common.oracle.SRSSupport.pick;
+import sqlancer.common.oracle.SRSProSupport.Form;
+import static sqlancer.common.oracle.SRSProSupport.concat;
+import static sqlancer.common.oracle.SRSProSupport.chance;
+import static sqlancer.common.oracle.SRSProSupport.list;
+import static sqlancer.common.oracle.SRSProSupport.not;
+import static sqlancer.common.oracle.SRSProSupport.pick;
 
 import java.math.BigDecimal;
 import java.sql.SQLException;
@@ -22,66 +22,65 @@ import java.util.stream.IntStream;
 
 import sqlancer.IgnoreMeException;
 import sqlancer.Randomly;
-import sqlancer.SRSCore;
-import sqlancer.common.oracle.SRSSupport.Check;
-import sqlancer.common.oracle.SRSSupport.Column;
-import sqlancer.common.oracle.SRSSupport.Table;
-import sqlancer.common.oracle.SRSSupport;
-import sqlancer.tidb.TiDBErrors;
-import sqlancer.tidb.TiDBExpressionGenerator;
-import sqlancer.tidb.TiDBOptions;
-import sqlancer.tidb.TiDBProvider.TiDBGlobalState;
-import sqlancer.tidb.TiDBSchema.TiDBColumn;
-import sqlancer.tidb.TiDBSchema.TiDBCompositeDataType;
-import sqlancer.tidb.TiDBSchema.TiDBTable;
-import sqlancer.tidb.ast.TiDBConstant;
-import sqlancer.tidb.visitor.TiDBVisitor;
+import sqlancer.SRSProCore;
+import sqlancer.common.oracle.SRSProSupport.Check;
+import sqlancer.common.oracle.SRSProSupport.Column;
+import sqlancer.common.oracle.SRSProSupport.Table;
+import sqlancer.common.oracle.SRSProSupport;
+import sqlancer.mariadb.MariaDBErrors;
+import sqlancer.mariadb.MariaDBOptions;
+import sqlancer.mariadb.MariaDBProvider.MariaDBGlobalState;
+import sqlancer.mariadb.MariaDBSchema.MariaDBColumn;
+import sqlancer.mariadb.MariaDBSchema.MariaDBTable;
+import sqlancer.mariadb.ast.MariaDBConstant;
+import sqlancer.mariadb.ast.MariaDBVisitor;
+import sqlancer.mariadb.gen.MariaDBExpressionGenerator;
 
 /**
- * SRSPro oracle for TiDB on the shared core {@link SRSCore}. By default it draws the rules that found bugs in TiDB: 1 (P1-P26),
- * 2 (P27, P28), 5 (P33, P34), 6 (P35-P38, P42), 8 (J1-J4), 13 (J14), 14 (J15) and 15 (J16) from the core, and 23
- * (O1-O3, O6) and 25 (M1) below. The dialect: STRAIGHT_JOIN and optimizer hints, &lt;=&gt;, collation keys for merged
- * results, no INTERSECT ALL or EXCEPT ALL (so an intersection is not reconstructed), and no EXISTS inside ON.
+ * SRSPro oracle for MariaDB on the shared core {@link SRSProCore}. By default it draws the rules that found bugs in MariaDB: 1
+ * (P1-P26), 2 (P27, P28), 4 (P30-P32), 8 (J1-J4), 10 (J7-J9), 13 (J14), 14 (J15), 15 (J16) and 16 (J19-J21) from the
+ * core, and 21 (A5, A6), 23 (O1-O3, O6) and 25 (M1) below. The dialect: STRAIGHT_JOIN, &lt;=&gt;, collation keys
+ * (HEX(WEIGHT_STRING)) for merged results, and one query in ten with an optimizer_switch flag turned off.
  * The other inventory rules it supports are registered as spares, which run only when forced with --srs-rule.
  */
-public class TiDBSRSOracle extends SRSCore<TiDBGlobalState> {
-    private static final String[] HINTS = { "HASH_AGG()", "STREAM_AGG()", "AGG_TO_COP()", "MERGE_JOIN(l, r)", "HASH_JOIN(l, r)", "INL_JOIN(l, r)", "LEADING(r, l)",
-            "USE_INDEX_MERGE(l)", "IGNORE_INDEX(l)", "SET_VAR(tidb_opt_agg_push_down=1)", "SET_VAR(tidb_opt_distinct_agg_push_down=1)", "SET_VAR(tidb_enable_outer_join_reorder=0)",
-            "SET_VAR(tidb_opt_insubq_to_join_and_agg=0)", "SET_VAR(tidb_enable_index_merge=0)", "SET_VAR(tidb_opt_derive_topn=1)", "SET_VAR(tidb_enable_null_aware_anti_join=0)",
-            "SET_VAR(tidb_enable_parallel_apply=1)", "SET_VAR(tidb_opt_prefer_range_scan=1)", "SET_VAR(tidb_enable_chunk_rpc=0)" };
+public class MariaDBSRSProOracle extends SRSProCore<MariaDBGlobalState> {
+    private static final String[] SWITCHES = { "condition_pushdown_for_derived", "condition_pushdown_from_having",
+            "condition_pushdown_for_subquery", "derived_merge", "derived_with_keys", "split_materialized", "semijoin",
+            "materialization", "firstmatch", "loosescan", "in_to_exists", "exists_to_in", "subquery_cache", "index_merge",
+            "mrr", "join_cache_hashed", "outer_join_with_cache", "table_elimination", "rowid_filter", "extended_keys" };
 
-    private final TiDBOptions options;
+    private final MariaDBOptions options;
     private final Map<String, Set<String>> zerofill = new HashMap<>();
 
-    public TiDBSRSOracle(TiDBGlobalState state) {
-        super(state, state.getDbmsSpecificOptions().getSRSStatistics(), "TiDB");
+    public MariaDBSRSProOracle(MariaDBGlobalState state) {
+        super(state, state.getDbmsSpecificOptions().getSRSProStatistics(), "MariaDB");
         this.options = state.getDbmsSpecificOptions();
-        this.errors.addAll(TiDBErrors.getExpressionErrors().stream().filter(error -> !error.contains("Unknown column") && !error.contains("Can't find column") && !error.contains("1054"))
-                .collect(Collectors.toList()));
-        this.errors.addAll(Arrays.asList("Data Too Long", "Truncated incorrect", "Out Of Memory Quota", "Query execution was interrupted", "Can't find a proper physical plan"));
+        MariaDBErrors.addCommonErrors(this.errors);
+        this.errors.add("Out of sort memory");
+        this.errors.add("optimizer_switch flags must be 'on'");
         rule(1, this::filterForms);
         rule(2, this::filterIntersection);
-        rule(5, this::filterAcrossSetOperations);
-        rule(6, this::filterAcrossJoins);
+        rule(4, this::filterPartition);
         rule(8, this::joinCommutation);
+        rule(10, this::semiJoinForms);
         rule(13, this::semiAntiDisjointness);
         rule(14, this::semiAntiPartition);
         rule(15, this::outerJoinDecomposition);
+        rule(16, this::joinReassociation);
+        rule(21, this::aggregateAcrossJoin);
         rule(23, this::limitForms);
         rule(25, this::projectionCascade);
         spare(3, this::filterDisjointness);
-        spare(4, this::filterPartition);
+        spare(5, this::filterAcrossSetOperations);
+        spare(6, this::filterAcrossJoins);
         spare(7, this::filterAcrossGrouping);
         spare(9, this::joinForms);
-        spare(10, this::semiJoinForms);
         spare(11, this::outerJoinSimplification);
         spare(12, this::outerJoinIntersection);
-        spare(16, this::joinReassociation);
         spare(17, this::setOperationForms);
         spare(18, this::setOperationAsJoin);
         spare(19, this::setOperationPartition);
         spare(20, this::aggregateForms);
-        spare(21, this::aggregateAcrossJoin);
         spare(22, this::distinctAcrossJoinAndUnion);
         spare(24, this::prefixRelations);
     }
@@ -98,11 +97,11 @@ public class TiDBSRSOracle extends SRSCore<TiDBGlobalState> {
 
     @Override
     protected void drawInputs() throws SQLException {
-        List<TiDBTable> tables = this.state.getSchema().getDatabaseTables();
+        List<MariaDBTable> tables = this.state.getSchema().getDatabaseTables();
         if (tables.size() < 2) {
             throw new IgnoreMeException("FEWER_THAN_TWO_TABLES");
         }
-        List<TiDBTable> picked = Randomly.nonEmptySubset(tables, 2);
+        List<MariaDBTable> picked = Randomly.nonEmptySubset(tables, 2);
         this.left = input(picked.get(0), "l");
         this.right = input(picked.get(1), "r");
         this.extra = input(Randomly.fromList(tables), "z");
@@ -121,16 +120,6 @@ public class TiDBSRSOracle extends SRSCore<TiDBGlobalState> {
     @Override
     protected boolean straightJoin() {
         return true;
-    }
-
-    @Override
-    protected boolean bagSetOperations() {
-        return false;
-    }
-
-    @Override
-    protected boolean contextInOn(String context) {
-        return !context.startsWith("EXISTS");
     }
 
     @Override
@@ -216,17 +205,17 @@ public class TiDBSRSOracle extends SRSCore<TiDBGlobalState> {
         return c + " " + op + " " + v;
     }
 
-    /** A predicate over the scope: an expression of TiDB's own generator, or a tree of one to four atoms. */
+    /** A predicate over the scope: an expression of MariaDB's own generator, or a tree of one to four atoms. */
     @Override
     protected String predicate(List<Column> scope) {
         if (chance(this.options.getSRSRecursivePredicateProbability()) && scope.stream().noneMatch(c -> c.table == this.extra)) {
-            List<TiDBColumn> columns = scope.stream().map(c -> (TiDBColumn) c.raw).collect(Collectors.toList());
+            List<MariaDBColumn> columns = scope.stream().map(c -> (MariaDBColumn) c.raw).collect(Collectors.toList());
             try {
-                String sql = TiDBVisitor.asString(new TiDBExpressionGenerator(this.state).setColumns(columns).generateExpression());
+                String sql = MariaDBVisitor.asString(new MariaDBExpressionGenerator(this.state.getRandomly()).setColumns(columns).getRandomExpression(0));
                 for (Column column : scope) {
                     sql = rebind(sql, column.raw.getFullQualifiedName(), col(column));
                 }
-                if (!sql.isEmpty() && SRSSupport.isRepeatable(sql) && !sql.contains("DEFAULT(")) {
+                if (!sql.isEmpty() && SRSProSupport.isRepeatable(sql)) {
                     return sql;
                 }
             } catch (IgnoreMeException rejected) {
@@ -258,12 +247,12 @@ public class TiDBSRSOracle extends SRSCore<TiDBGlobalState> {
     /** Truth values (1 TRUE, 0 FALSE, 2 UNKNOWN) of the candidates on a sample; null on an expected error, empty on a timeout. */
     @Override
     protected List<byte[]> probe(List<String> candidates, String from, String where) throws SQLException {
-        return SRSSupport.probe(this.state, candidates, from + (where == null ? "" : " WHERE " + where) + " LIMIT " + SAMPLE_ROWS, this.options.getSRSPredicateProbeTimeoutSeconds(), this.errors, error -> error instanceof SQLTimeoutException);
+        return SRSProSupport.probe(this.state, candidates, from + (where == null ? "" : " WHERE " + where) + " LIMIT " + SAMPLE_ROWS, this.options.getSRSPredicateProbeTimeoutSeconds(), this.errors, error -> error instanceof SQLTimeoutException);
     }
 
     /**
      * Runs one query of a family and returns its canonical rows; a result is reused
-     * within a check. One query in ten carries an optimizer hint, a physical form of the same query.
+     * within a check. One query in ten runs under a toggled optimizer switch, a physical form of the same query.
      */
     @Override
     protected List<List<String>> execute(String role, String query) throws SQLException {
@@ -271,10 +260,9 @@ public class TiDBSRSOracle extends SRSCore<TiDBGlobalState> {
         if (rows != null) {
             return rows;
         }
-        String sql = chance(10) && query.startsWith("SELECT ") ? "SELECT /*+ " + Randomly.fromOptions(HINTS) + " */ " + query.substring(7) : query;
+        String sql = chance(10) ? "SET STATEMENT optimizer_switch='" + Randomly.fromOptions(SWITCHES) + "=" + Randomly.fromOptions("on", "off") + "' FOR " + query : query;
         this.executed.put(query, sql);
-        rows = SRSSupport.fetch(label(role, sql), this.errors, this.state, MAX_ROWS, this.attempt, role);
-        rows.forEach(row -> row.replaceAll(TiDBSRSOracle::canonical));
+        rows = SRSProSupport.fetch(label(role, sql), this.errors, this.state, MAX_ROWS, this.attempt, role);
         this.results.put(query, rows);
         return rows;
     }
@@ -291,12 +279,12 @@ public class TiDBSRSOracle extends SRSCore<TiDBGlobalState> {
 
     @Override
     protected boolean isNumeric(Column column) {
-        return Arrays.asList("INT", "FLOATING", "DECIMAL", "NUMERIC").contains(column.type);
+        return column.type.equals("INT") || column.type.equals("REAL");
     }
 
     @Override
     protected boolean isText(Column column) {
-        return Arrays.asList("CHAR", "TEXT", "BLOB").contains(column.type);
+        return column.type.equals("VARCHAR");
     }
 
     @Override
@@ -304,10 +292,10 @@ public class TiDBSRSOracle extends SRSCore<TiDBGlobalState> {
         return isNumeric(first) == isNumeric(second) && isText(first) == isText(second);
     }
 
-    /** The collation key of a text value: ≡-equal values (case, accents, padding) have the same key. */
+    /** The collation key of a text value: ≡-equal values (case, accents, trailing spaces) have the same key. */
     @Override
     protected String key(String expression, Column column) {
-        return column != null && isText(column) ? "HEX(WEIGHT_STRING(" + expression + "))" : expression;
+        return column != null && isText(column) ? "HEX(WEIGHT_STRING(RTRIM(" + expression + ")))" : expression;
     }
 
     /** Reports the columns f0.. of a merged result by collation key (comparison modulo ≡). */
@@ -323,7 +311,7 @@ public class TiDBSRSOracle extends SRSCore<TiDBGlobalState> {
 
     @Override
     protected boolean faithful(List<Column> out) {
-        return SRSSupport.signless(out) && out.stream().noneMatch(c -> c != null && isText(c));
+        return SRSProSupport.signless(out) && out.stream().noneMatch(c -> c != null && isText(c));
     }
 
     @Override
@@ -331,7 +319,7 @@ public class TiDBSRSOracle extends SRSCore<TiDBGlobalState> {
         return Randomly.fromOptions("WHERE", "ON", "HAVING", "OUTER");
     }
 
-    /** The number of rows on which p is TRUE, in one of TiDB's three spellings. */
+    /** The number of rows on which p is TRUE, in one of MariaDB's three spellings. */
     @Override
     protected String conditionalCount(String p) {
         return Randomly.fromOptions("COUNT(CASE WHEN " + p + " THEN 1 END)", "SUM(CASE WHEN " + p + " THEN 1 ELSE 0 END)", "COUNT(IF(" + p + ", 1, NULL))");
@@ -339,7 +327,45 @@ public class TiDBSRSOracle extends SRSCore<TiDBGlobalState> {
 
     @Override
     protected long rows(Table table) {
-        return Math.max(1L, ((TiDBTable) table.raw).getNrRows(this.state));
+        return Math.max(1L, ((MariaDBTable) table.raw).getNrRows(this.state));
+    }
+
+    /**
+     * Rule 21, aggregate across join (A5, A6); L(k, v) from X, R(k) from Y, ~ is = or <=>. Keys of one type are
+     * compared as they are, other keys by the collation key of their text, so that a row of L matches one group of R.
+     * A5: SELECT L.k, L.v, (SELECT COUNT(*) FROM R WHERE R.k ~ L.k) FROM L
+     *     = SELECT L.k, L.v, COALESCE(a.n, 0) FROM L LEFT JOIN (SELECT k, COUNT(*) n FROM R GROUP BY k) a ON L.k ~ a.k
+     * A6: SELECT L.k, COUNT(*) FROM L LEFT JOIN R ON L.k ~ R.k GROUP BY L.k
+     *     = SELECT L.k, SUM(COALESCE(a.n, 1)) FROM L LEFT JOIN (SELECT k, COUNT(*) n FROM R GROUP BY k) a ON L.k ~ a.k GROUP BY L.k
+     */
+    private void aggregateAcrossJoin() throws SQLException {
+        Column[] pair = keyPair(true);
+        Column v = Randomly.fromList(this.left.columns);
+        boolean bucket = isInteger(pair[0]) && isInteger(pair[1]) && pick(4) == 0;
+        Column key = bucket || !pair[0].type.equals(pair[1].type) || isText(pair[0]) ? null : pair[0];
+        String l = " FROM (" + keyValue(this.left, pair[0], v, bucket, key == null && !bucket) + ") l";
+        String right = keyValue(this.right, pair[1], pair[1], bucket, key == null && !bucket);
+        String r = "(" + (pick(4) == 0 ? "SELECT t.k FROM (" + right + ") t WHERE FALSE" : right) + ")";
+        String eq = Randomly.fromOptions(" = ", " <=> ");
+        String counts = " LEFT JOIN (SELECT r0.k, COUNT(*) AS n FROM " + r + " r0 GROUP BY r0.k) a ON l.k" + eq + "a.k";
+        if (Randomly.getBoolean()) {
+            List<Column> out = Arrays.asList(key, v, null);
+            equal("A5", out, "SELECT l.k AS f0, l.v AS f1, (SELECT COUNT(*) FROM " + r + " r WHERE r.k" + eq + "l.k) AS f2" + l,
+                    "SELECT l.k AS f0, l.v AS f1, COALESCE(a.n, 0) AS f2" + l + counts);
+        } else {
+            List<Column> out = Arrays.asList(key, null);
+            equal("A6", out, keyed("SELECT l.k AS f0, COUNT(*) AS f1" + l + " LEFT JOIN " + r + " r ON l.k" + eq + "r.k GROUP BY l.k", out),
+                    keyed("SELECT l.k AS f0, SUM(COALESCE(a.n, 1)) AS f1" + l + counts + " GROUP BY l.k", out));
+        }
+    }
+
+    /** Input T(k, v) of the aggregate rules: key (as it is, bucketed, or as a collation key) and value of a table, optionally all-NULL, filtered and duplicated. */
+    private String keyValue(Table table, Column k, Column v, boolean bucket, boolean collationKey) {
+        String key = bucket ? "CASE WHEN " + col(k) + " IS NULL THEN NULL ELSE " + col(k) + " % 3 END" : collationKey ? "HEX(WEIGHT_STRING(CAST(" + col(k) + " AS CHAR)))" : col(k);
+        String value = pick(5) == 0 ? "CAST(NULL AS SIGNED)" : col(v);
+        int filter = pick(4);
+        String base = "SELECT " + key + " AS k, " + value + " AS v" + from(table) + (filter == 0 ? " WHERE " + col(k) + " IS NOT NULL" : filter == 1 ? " WHERE " + predicate(table.columns) : "");
+        return pick(4) == 0 ? base + " UNION ALL " + base : base;
     }
 
     /**
@@ -401,21 +427,13 @@ public class TiDBSRSOracle extends SRSCore<TiDBGlobalState> {
         equal("M1", narrow, "SELECT " + cols(narrow) + from, "SELECT " + names + " FROM (" + inner + ") w", "WITH w AS (" + inner + ") SELECT " + names + " FROM w");
     }
 
-    /** Digits that the driver returns as bytes (BOOL and BIT after a set operation) are numbers. */
-    private static String canonical(String value) {
-        if (value != null && value.matches("B:(2d)?(3[0-9])+")) {
-            value = "N:" + new BigDecimal(new String(new java.math.BigInteger(value.substring(2), 16).toByteArray())).toPlainString();
-        }
-        return value;
-    }
-
     private static boolean isBoolean(Column column) {
-        return column.type.equals("BOOL");
+        return column.type.equals("BOOLEAN");
     }
 
-    /** An input under its alias (C1): the base table or, one time in five, a filtered derived table with the same columns. */
-    private Table input(TiDBTable raw, String alias) throws SQLException {
-        Table table = new Table(raw, alias, quote(raw.getName()), column -> ((TiDBCompositeDataType) column.getType()).getPrimitiveDataType().name());
+    /** An input under its alias (any input, Section III-B): the base table or, one time in five, a filtered derived table with the same columns. */
+    private Table input(MariaDBTable raw, String alias) throws SQLException {
+        Table table = new Table(raw, alias, quote(raw.getName()), column -> String.valueOf(column.getType()));
         if (table.columns.isEmpty()) {
             throw new IgnoreMeException("NO_COLUMNS");
         }
@@ -433,9 +451,9 @@ public class TiDBSRSOracle extends SRSCore<TiDBGlobalState> {
             lossy = new HashSet<>();
             Set<String> marked = lossy;
             try {
-                SRSSupport.query(this.state, "SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = '"
+                SRSProSupport.query(this.state, "SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = '"
                         + table.name + "' AND COLUMN_TYPE LIKE '%zerofill%'", row -> marked.add(row.getString(1)));
-                SRSSupport.query(this.state, "SELECT " + table.columns.stream().map(c -> quote(c.name)).collect(Collectors.joining(", ")) + " FROM " + quote(table.name) + " LIMIT 16", row -> {
+                SRSProSupport.query(this.state, "SELECT " + table.columns.stream().map(c -> quote(c.name)).collect(Collectors.joining(", ")) + " FROM " + quote(table.name) + " LIMIT 16", row -> {
                     this.nonEmpty.add(table.name);
                     for (int i = 0; i < table.columns.size(); ++i) {
                         observe(table.columns.get(i), row.getObject(i + 1));
@@ -461,7 +479,7 @@ public class TiDBSRSOracle extends SRSCore<TiDBGlobalState> {
         if (isBoolean(column)) {
             literal = Boolean.parseBoolean(value.toString()) || "1".equals(value.toString()) ? "TRUE" : "FALSE";
         } else if (isText(column)) {
-            literal = TiDBConstant.createStringConstant(value.toString()).toString();
+            literal = MariaDBConstant.createTextConstant(value.toString()).toString();
         } else {
             try {
                 literal = new BigDecimal(value.toString()).stripTrailingZeros().toPlainString();
@@ -469,7 +487,7 @@ public class TiDBSRSOracle extends SRSCore<TiDBGlobalState> {
                 return;
             }
         }
-        SRSSupport.remember(this.observed, column, literal);
+        SRSProSupport.remember(this.observed, column, literal);
     }
 
     @Override
@@ -532,7 +550,7 @@ public class TiDBSRSOracle extends SRSCore<TiDBGlobalState> {
     /**
      * Rule 19, set-operation partition (U8-U10).
      * U8: (A EXCEPT B) INTERSECT B is empty
-     * U9: needs EXCEPT ALL and INTERSECT ALL, which TiDB does not support
+     * U9: A = (A EXCEPT ALL B) UNION ALL (A INTERSECT ALL B)
      * U10: (A UNION B) UNION ALL (A INTERSECT B) = (SELECT DISTINCT * FROM A) UNION ALL (SELECT DISTINCT * FROM B)
      */
     private void setOperationPartition() throws SQLException {
@@ -541,9 +559,14 @@ public class TiDBSRSOracle extends SRSCore<TiDBGlobalState> {
         List<Column> keys = keyless(out);
         String a = ab[0];
         String b = ab[1];
-        if (Randomly.getBoolean()) {
+        switch (pick(3)) {
+        case 0:
             relate("U8", Form.DISJOINT, keys, list(keyed(setOp(a, "EXCEPT", b), out)), list(keyed(b, out)));
-        } else {
+            break;
+        case 1:
+            relate("U9", Form.UNION, keys, list(keyed(a, out)), list(keyed(setOp(a, "EXCEPT ALL", b), out), keyed(setOp(a, "INTERSECT ALL", b), out)));
+            break;
+        default:
             relate("U10", Form.UNION, keys, list(keyed(setOp(a, "UNION", b), out), keyed(setOp(a, "INTERSECT", b), out)),
                     list(keyed("SELECT DISTINCT * FROM (" + a + ") a", out), keyed("SELECT DISTINCT * FROM (" + b + ") b", out)));
         }
@@ -596,44 +619,6 @@ public class TiDBSRSOracle extends SRSCore<TiDBGlobalState> {
             equal("A4", keyless(out), keyed("SELECT t.k AS f0, " + aggregates("t.v", v, false) + t + " GROUP BY t.k", out),
                     keyed("SELECT g.f0, " + aggregates(null, v, true) + " FROM (SELECT t.k AS f0, " + aggregates("t.v", v, false) + t + " GROUP BY t.k, t.v) g GROUP BY g.f0", out));
         }
-    }
-
-    /**
-     * Rule 21, aggregate across join (A5, A6); L(k, v) from X, R(k) from Y, ~ is = or <=>. Keys of one type are
-     * compared as they are, other keys by the collation key of their text, so that a row of L matches one group of R.
-     * A5: SELECT L.k, L.v, (SELECT COUNT(*) FROM R WHERE R.k ~ L.k) FROM L
-     *     = SELECT L.k, L.v, COALESCE(a.n, 0) FROM L LEFT JOIN (SELECT k, COUNT(*) n FROM R GROUP BY k) a ON L.k ~ a.k
-     * A6: SELECT L.k, COUNT(*) FROM L LEFT JOIN R ON L.k ~ R.k GROUP BY L.k
-     *     = SELECT L.k, SUM(COALESCE(a.n, 1)) FROM L LEFT JOIN (SELECT k, COUNT(*) n FROM R GROUP BY k) a ON L.k ~ a.k GROUP BY L.k
-     */
-    private void aggregateAcrossJoin() throws SQLException {
-        Column[] pair = keyPair(true);
-        Column v = Randomly.fromList(this.left.columns);
-        boolean bucket = isInteger(pair[0]) && isInteger(pair[1]) && pick(4) == 0;
-        Column key = bucket || !pair[0].type.equals(pair[1].type) || isText(pair[0]) ? null : pair[0];
-        String l = " FROM (" + keyValue(this.left, pair[0], v, bucket, key == null && !bucket) + ") l";
-        String right = keyValue(this.right, pair[1], pair[1], bucket, key == null && !bucket);
-        String r = "(" + (pick(4) == 0 ? "SELECT t.k FROM (" + right + ") t WHERE FALSE" : right) + ")";
-        String eq = Randomly.fromOptions(" = ", " <=> ");
-        String counts = " LEFT JOIN (SELECT r0.k, COUNT(*) AS n FROM " + r + " r0 GROUP BY r0.k) a ON l.k" + eq + "a.k";
-        if (Randomly.getBoolean()) {
-            List<Column> out = Arrays.asList(key, v, null);
-            equal("A5", out, "SELECT l.k AS f0, l.v AS f1, (SELECT COUNT(*) FROM " + r + " r WHERE r.k" + eq + "l.k) AS f2" + l,
-                    "SELECT l.k AS f0, l.v AS f1, COALESCE(a.n, 0) AS f2" + l + counts);
-        } else {
-            List<Column> out = Arrays.asList(key, null);
-            equal("A6", out, keyed("SELECT l.k AS f0, COUNT(*) AS f1" + l + " LEFT JOIN " + r + " r ON l.k" + eq + "r.k GROUP BY l.k", out),
-                    keyed("SELECT l.k AS f0, SUM(COALESCE(a.n, 1)) AS f1" + l + counts + " GROUP BY l.k", out));
-        }
-    }
-
-    /** Input T(k, v) of the aggregate rules: key (as it is, bucketed, or as a collation key) and value of a table, optionally all-NULL, filtered and duplicated. */
-    private String keyValue(Table table, Column k, Column v, boolean bucket, boolean collationKey) {
-        String key = bucket ? "CASE WHEN " + col(k) + " IS NULL THEN NULL ELSE " + col(k) + " % 3 END" : collationKey ? "HEX(WEIGHT_STRING(CAST(" + col(k) + " AS CHAR)))" : col(k);
-        String value = pick(5) == 0 ? "CAST(NULL AS SIGNED)" : col(v);
-        int filter = pick(4);
-        String base = "SELECT " + key + " AS k, " + value + " AS v" + from(table) + (filter == 0 ? " WHERE " + col(k) + " IS NOT NULL" : filter == 1 ? " WHERE " + predicate(table.columns) : "");
-        return pick(4) == 0 ? base + " UNION ALL " + base : base;
     }
 
     /**

@@ -10,19 +10,19 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 
-public final class SRSStatistics {
-    private static final Map<String, SRSStatistics> INSTANCES = new ConcurrentHashMap<String, SRSStatistics>();
+public final class SRSProStatistics {
+    private static final Map<String, SRSProStatistics> INSTANCES = new ConcurrentHashMap<String, SRSProStatistics>();
     private final String dbms;
     private final Map<Integer, Counts> rules = new ConcurrentHashMap<Integer, Counts>();
     private final AtomicLong nextReport = new AtomicLong(System.nanoTime() + TimeUnit.SECONDS.toNanos(60L));
 
-    private SRSStatistics(String dbms) {
+    private SRSProStatistics(String dbms) {
         this.dbms = dbms;
         Runtime.getRuntime().addShutdownHook(new Thread(this::report, dbms + "-srs-statistics"));
     }
 
-    public static SRSStatistics process(String dbms) {
-        return INSTANCES.computeIfAbsent(dbms, SRSStatistics::new);
+    public static SRSProStatistics process(String dbms) {
+        return INSTANCES.computeIfAbsent(dbms, SRSProStatistics::new);
     }
 
     public Attempt start() {

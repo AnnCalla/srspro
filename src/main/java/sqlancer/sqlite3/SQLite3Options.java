@@ -45,7 +45,7 @@ implements DBMSSpecificOptions<SQLite3OracleFactory> {
     public boolean testDistinctInView;
     @Parameter(names={"--oracle"})
     public SQLite3OracleFactory oracles = SQLite3OracleFactory.PQS;
-    @Parameter(names={"--srs-rule"}, description="Force a SQLite SRS rule ID (1-26 or 30); -1 selects randomly")
+    @Parameter(names={"--srs-rule"}, description="Force a SQLite SRSPro rule ID (1-26 or 30); -1 selects randomly")
     private int srsRule = -1;
     @Parameter(names={"--srs-recursive-predicate-probability"})
     private int srsRecursivePredicateProbability = 20;
@@ -55,7 +55,7 @@ implements DBMSSpecificOptions<SQLite3OracleFactory> {
     private int srsObservedLiteralProbability = 60;
     @Parameter(names={"--srs-predicate-probe-timeout-seconds"})
     private int srsPredicateProbeTimeoutSeconds = 1;
-    @Parameter(names={"--srs-statistics"}, description="Print cumulative SRS coverage statistics", arity=1)
+    @Parameter(names={"--srs-statistics"}, description="Print cumulative SRSPro coverage statistics", arity=1)
     private boolean srsStatistics;
     @Parameter(names={"--delete-existing-databases"}, description="Delete a database file if it already exists", arity=1)
     public boolean deleteIfExists = true;
@@ -85,7 +85,7 @@ implements DBMSSpecificOptions<SQLite3OracleFactory> {
         return this.srsPredicateProbeTimeoutSeconds;
     }
 
-    public boolean getSRSStatistics() {
+    public boolean getSRSProStatistics() {
         return this.srsStatistics;
     }
 

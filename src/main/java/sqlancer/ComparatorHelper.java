@@ -27,8 +27,8 @@ import sqlancer.common.query.SQLQueryAdapter;
 import sqlancer.common.query.SQLancerResultSet;
 
 public final class ComparatorHelper {
-    public static final String SRS_ALERT_KEYWORD = "SRS ALERT";
-    private static final Pattern SRS_RULE_PATTERN = Pattern.compile("(?:/\\*\\s*SRS\\s+rule=|\\[rule\\s+)(\\d+)", 2);
+    public static final String SRS_ALERT_KEYWORD = "SRSPro ALERT";
+    private static final Pattern SRS_RULE_PATTERN = Pattern.compile("(?:/\\*\\s*SRS(?:Pro)?\\s+rule=|\\[rule\\s+)(\\d+)", 2);
 
     private ComparatorHelper() {
     }
@@ -311,7 +311,7 @@ public final class ComparatorHelper {
 
     public static void failStrictRelation(String relation, String details, SQLGlobalState<?, ?> state, String ... queries) {
         String queryDetails = String.join((CharSequence)System.lineSeparator(), queries);
-        String message = String.format("%s%s%s%s%s", ComparatorHelper.srsAlert("SRS strict relation failed: " + relation, queries), System.lineSeparator(), details, System.lineSeparator(), queryDetails);
+        String message = String.format("%s%s%s%s%s", ComparatorHelper.srsAlert("SRSPro strict relation failed: " + relation, queries), System.lineSeparator(), details, System.lineSeparator(), queryDetails);
         if (state != null) {
             state.getState().getLocalState().log("-- " + message.replace(System.lineSeparator(), System.lineSeparator() + "-- "));
         }

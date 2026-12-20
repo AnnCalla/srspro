@@ -23,7 +23,7 @@ import sqlancer.postgres.PostgresProvider;
 import sqlancer.postgres.PostgresVisitor;
 import sqlancer.postgres.ast.PostgresBinaryLogicalOperation;
 import sqlancer.postgres.ast.PostgresConstant;
-import sqlancer.mysql.oracle.MySQLSRSOracle;
+import sqlancer.mysql.oracle.MySQLSRSProOracle;
 
 /** Behavioral checks for reconstruction defects that can alter generation or error reporting. */
 public class SourceRestorationTest {
@@ -32,7 +32,7 @@ public class SourceRestorationTest {
     }
     @Test
     public void postgresRepairsRemainEffective() throws Exception {
-        PostgresSRSRegressionTest.main(new String[0]);
+        PostgresSRSProRegressionTest.main(new String[0]);
     }
 
     @Test
@@ -87,7 +87,7 @@ public class SourceRestorationTest {
 
     @Test
     public void betweenBoundsPreserveAscendingAndReverseLanes() throws Exception {
-        Method order = MySQLSRSOracle.class.getDeclaredMethod("orderNumericBetweenBounds",
+        Method order = MySQLSRSProOracle.class.getDeclaredMethod("orderNumericBetweenBounds",
                 String.class, String.class, boolean.class);
         order.setAccessible(true);
         assertArrayEquals(new String[]{"-2", "1.0000000000001"},

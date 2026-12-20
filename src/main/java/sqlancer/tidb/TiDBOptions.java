@@ -17,7 +17,7 @@ import sqlancer.tidb.TiDBProvider;
 import sqlancer.tidb.oracle.TiDBCERTOracle;
 import sqlancer.tidb.oracle.TiDBDQPOracle;
 import sqlancer.tidb.oracle.TiDBEmptyOracle;
-import sqlancer.tidb.oracle.TiDBSRSOracle;
+import sqlancer.tidb.oracle.TiDBSRSProOracle;
 import sqlancer.tidb.oracle.TiDBTLPHavingOracle;
 import sqlancer.tidb.oracle.TiDBTLPWhereOracle;
 
@@ -40,7 +40,7 @@ implements DBMSSpecificOptions<TiDBOptions.TiDBOracleFactory> {
     public boolean dropDatabaseAfterSuccess = true;
     @Parameter(names={"--drop-databases-with-prefix-before-start"}, description="Drop TiDB databases matching the configured SQLancer database prefix before the first test database is created", arity=1)
     public boolean dropDatabasesWithPrefixBeforeStart;
-    @Parameter(names={"--srs-rule"}, description="Force a TiDB SRS rule ID (1-28 or 30); -1 selects randomly")
+    @Parameter(names={"--srs-rule"}, description="Force a TiDB SRSPro rule ID (1-25); -1 selects randomly")
     private int srsRule = -1;
     @Parameter(names={"--srs-recursive-predicate-probability"})
     private int srsRecursivePredicateProbability = 20;
@@ -50,7 +50,7 @@ implements DBMSSpecificOptions<TiDBOptions.TiDBOracleFactory> {
     private int srsObservedLiteralProbability = 60;
     @Parameter(names={"--srs-predicate-probe-timeout-seconds"})
     private int srsPredicateProbeTimeoutSeconds = 1;
-    @Parameter(names={"--srs-statistics"}, description="Print cumulative SRS coverage statistics", arity=1)
+    @Parameter(names={"--srs-statistics"}, description="Print cumulative SRSPro coverage statistics", arity=1)
     private boolean srsStatistics;
 
     public int getSRSRecursivePredicateProbability() {
@@ -72,7 +72,7 @@ implements DBMSSpecificOptions<TiDBOptions.TiDBOracleFactory> {
         return this.srsPredicateProbeTimeoutSeconds;
     }
 
-    public boolean getSRSStatistics() {
+    public boolean getSRSProStatistics() {
         return this.srsStatistics;
     }
 
@@ -146,7 +146,7 @@ implements DBMSSpecificOptions<TiDBOptions.TiDBOracleFactory> {
 
             @Override
             public TestOracle<TiDBProvider.TiDBGlobalState> create(TiDBProvider.TiDBGlobalState globalState) throws SQLException {
-                return new TiDBSRSOracle(globalState);
+                return new TiDBSRSProOracle(globalState);
             }
         }
         ,

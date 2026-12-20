@@ -7,7 +7,7 @@ import java.sql.SQLException;
 import java.util.List;
 import java.util.stream.Collectors;
 import sqlancer.Randomly;
-import sqlancer.common.gen.SRSDataValues;
+import sqlancer.common.gen.SRSProDataValues;
 import sqlancer.common.query.ExpectedErrors;
 import sqlancer.common.query.SQLQueryAdapter;
 import sqlancer.mysql.MySQLErrors;
@@ -83,7 +83,7 @@ public class MySQLInsertGenerator {
                 if (c2 != 0) {
                     this.sb.append(", ");
                 }
-                this.sb.append((pooled = SRSDataValues.choose(this.globalState.getRandomly(), poolProbability, ((MySQLSchema.MySQLDataType)((Object)((MySQLSchema.MySQLColumn)columns.get(c2)).getType())).name())) == null ? MySQLVisitor.asString(gen.generateConstant()) : pooled);
+                this.sb.append((pooled = SRSProDataValues.choose(this.globalState.getRandomly(), poolProbability, ((MySQLSchema.MySQLDataType)((Object)((MySQLSchema.MySQLColumn)columns.get(c2)).getType())).name())) == null ? MySQLVisitor.asString(gen.generateConstant()) : pooled);
             }
             this.sb.append(")");
         }

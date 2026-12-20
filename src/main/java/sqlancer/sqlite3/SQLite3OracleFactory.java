@@ -12,7 +12,7 @@ import sqlancer.sqlite3.SQLite3GlobalState;
 import sqlancer.sqlite3.oracle.SQLite3EmptyOracle;
 import sqlancer.sqlite3.oracle.SQLite3Fuzzer;
 import sqlancer.sqlite3.oracle.SQLite3PivotedQuerySynthesisOracle;
-import sqlancer.sqlite3.oracle.SQLite3SRSOracle;
+import sqlancer.sqlite3.oracle.SQLite3SRSProOracle;
 import sqlancer.sqlite3.oracle.tlp.SQLite3TLPAggregateOracle;
 import sqlancer.sqlite3.oracle.tlp.SQLite3TLPDistinctOracle;
 import sqlancer.sqlite3.oracle.tlp.SQLite3TLPGroupByOracle;
@@ -90,7 +90,7 @@ public enum SQLite3OracleFactory implements OracleFactory<SQLite3GlobalState>
 
         @Override
         public TestOracle<SQLite3GlobalState> create(SQLite3GlobalState globalState) throws SQLException {
-            return new SQLite3SRSOracle(globalState);
+            return new SQLite3SRSProOracle(globalState);
         }
     }
     ,
