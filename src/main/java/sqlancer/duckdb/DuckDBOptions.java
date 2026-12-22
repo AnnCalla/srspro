@@ -72,7 +72,7 @@ implements DBMSSpecificOptions<DuckDBOptions.DuckDBOracleFactory> {
     public int maxNumUpdates = 5;
     @Parameter(names={"--oracle"})
     public List<DuckDBOracleFactory> oracles = Arrays.asList(DuckDBOracleFactory.QUERY_PARTITIONING);
-    @Parameter(names={"--srs-rule"}, description="Force a DuckDB SRSPro rule ID (1-25); -1 selects randomly")
+    @Parameter(names={"--srs-rule"}, description="Force a DuckDB SRSPro rule ID; -1 selects randomly")
     private int srsRule = -1;
     @Parameter(names={"--srs-recursive-predicate-probability"})
     private int srsRecursivePredicateProbability = 20;

@@ -39,7 +39,7 @@ implements DBMSSpecificOptions<PostgresOptions.PostgresOracleFactory> {
     public String connectionURL = String.format("postgresql://%s:%d/test", "localhost", 5432);
     @Parameter(names={"--extensions"}, description="Specifies a comma-separated list of extension names to be created in each test database", arity=1)
     public String extensions = "";
-    @Parameter(names={"--srs-rule"}, description="Force a PostgreSQL SRSPro rule ID (1-25, or 28, which is outside the 89 synthesis rules); -1 selects randomly")
+    @Parameter(names={"--srs-rule"}, description="Force a PostgreSQL SRSPro rule ID; -1 selects randomly")
     private int srsRule = -1;
     @Parameter(names={"--srs-data-pool-probability"}, description="Percentage (0..100) of SRSPro inserted values drawn from a shared small domain; 0 keeps the original generator")
     private int srsDataPoolProbability = 30;

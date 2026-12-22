@@ -45,7 +45,7 @@ implements DBMSSpecificOptions<SQLite3OracleFactory> {
     public boolean testDistinctInView;
     @Parameter(names={"--oracle"})
     public SQLite3OracleFactory oracles = SQLite3OracleFactory.PQS;
-    @Parameter(names={"--srs-rule"}, description="Force a SQLite SRSPro rule ID (1-26 or 30); -1 selects randomly")
+    @Parameter(names={"--srs-rule"}, description="Force a SQLite SRSPro rule ID; -1 selects randomly")
     private int srsRule = -1;
     @Parameter(names={"--srs-recursive-predicate-probability"})
     private int srsRecursivePredicateProbability = 20;

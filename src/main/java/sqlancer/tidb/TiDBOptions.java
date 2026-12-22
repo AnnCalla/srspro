@@ -40,7 +40,7 @@ implements DBMSSpecificOptions<TiDBOptions.TiDBOracleFactory> {
     public boolean dropDatabaseAfterSuccess = true;
     @Parameter(names={"--drop-databases-with-prefix-before-start"}, description="Drop TiDB databases matching the configured SQLancer database prefix before the first test database is created", arity=1)
     public boolean dropDatabasesWithPrefixBeforeStart;
-    @Parameter(names={"--srs-rule"}, description="Force a TiDB SRSPro rule ID (1-25); -1 selects randomly")
+    @Parameter(names={"--srs-rule"}, description="Force a TiDB SRSPro rule ID; -1 selects randomly")
     private int srsRule = -1;
     @Parameter(names={"--srs-recursive-predicate-probability"})
     private int srsRecursivePredicateProbability = 20;

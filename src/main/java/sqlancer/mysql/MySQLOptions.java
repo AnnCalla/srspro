@@ -27,7 +27,7 @@ implements DBMSSpecificOptions<MySQLOptions.MySQLOracleFactory> {
     public static final int DEFAULT_PORT = 3306;
     @Parameter(names={"--oracle"})
     public List<MySQLOracleFactory> oracles = Arrays.asList(MySQLOracleFactory.TLP_WHERE);
-    @Parameter(names={"--srs-rule"}, description="Force a MySQL SRSPro rule ID (1-25); -1 selects randomly")
+    @Parameter(names={"--srs-rule"}, description="Force a MySQL SRSPro rule ID; -1 selects randomly")
     private int srsRule = -1;
     @Parameter(names={"--srs-data-pool-probability"}, description="Percentage (0..100) of SRSPro inserted values drawn from a shared small domain; 0 keeps the original generator")
     private int srsDataPoolProbability = 30;
