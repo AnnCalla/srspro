@@ -59,9 +59,6 @@ Global options go before the database command; oracle options go after it.
 Always select `--oracle SRSPRO` explicitly. Give concurrent campaigns distinct
 database prefixes. Logs and potential bug reports are written to `logs/`.
 Use `--srs-rule N` after the database command to force a supported rule.
-Rules 1-25 implement the paper's 89 synthesis rules. Rules 26-30 test DBMS-specific
-features and are outside those 89 rules. In this release, only PostgreSQL has one of
-them: rule 28, which tests partitioned tables.
 
 Display all options:
 
@@ -82,7 +79,3 @@ The default suite includes in-memory DuckDB checks. Optional MySQL and PostgreSQ
 integration checks run when `SRS_TEST_MYSQL_JDBC_URL` or `SRS_TEST_JDBC_URL` is set,
 respectively. Supply their credentials through `SRS_TEST_MYSQL_USER` /
 `SRS_TEST_MYSQL_PASSWORD` or `SRS_TEST_PG_USER` / `SRS_TEST_PG_PASSWORD`.
-
-## License
-
-SQLancer's MIT license and copyright notice are preserved in [LICENSE.md](LICENSE.md).
